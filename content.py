@@ -9,8 +9,12 @@ ACRONYM_HTML = ("<b>G</b>as <b>A</b>llocation and <b>S</b>upply <b>O</b>ptimizat
 CREDITS = {
     "FDP Course": "Decision Science for Enterprise Excellence (DSEE)",
     "Organiser": "Indian Foundation for Quality Management (IFQM), Bengaluru",
-    "Authors": ["Dr Sandeep Sharda, Assistant Professor, Symbiosis Institute of Operations Management, Nashik",
-                "Dr Pradeep Behera, Assistant Professor, Symbiosis Institute of Operations Management, Nashik"],
+    "Authors": [
+        "Dr Sandeep Sharda, Assistant Professor, Symbiosis Institute of Operations Management, Nashik",
+        "Dr Pradeep Behera, Assistant Professor, Symbiosis Institute of Operations Management, Nashik",
+        "Mr Prakhar Singh, Symbiosis Institute of Operations Management",
+        "Mr Prasad Kulkarni, Symbiosis Institute of Operations Management"
+    ],
     "Supervisor cum Mentor": "Dr Nitin Sachdeva, IFQM",
 }
 
