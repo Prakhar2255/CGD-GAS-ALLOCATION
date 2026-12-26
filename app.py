@@ -520,1088 +520,342 @@ If ≥ 60 % of the shortage is supplier-caused, the verdict is *supplier-side*. 
     show(leg)
 
 
-# ======================================================================================
-# Page: Simulator (all earlier tabs + profitability)
-# ======================================================================================
-ST_COL = {"Optimal": "#1E9E52", "Bottleneck": "#D62728", "Spare": "#B5BCC8"}
-LANE = {"CNG Stations": ("#2F7BC4", "#DCEBFA", "#0D2E6E"), "PNG Households": ("#E06A33", "#FDE5D8", "#B23E0B"),
-        "Industries": ("#56A030", "#E3F3D6", "#2B5E12"), "Commercial": ("#56A030", "#E3F3D6", "#2B5E12")}
+    # -----------------------------------------------------------------------------
+    # 3 · Scenario-by-scenario analysis using the actual engine.py implementation
+    # -----------------------------------------------------------------------------
+    st.markdown("---")
+    st.subheader("3 · Scenario analysis and formulation-based calculations")
+    st.info(
+        "Each scenario below is applied to the selected dataset, the LP is rebuilt and "
+        "PuLP/CBC is run again using the current objective, sidebar levers and selected months. "
+        "The displayed allocation, shortage and financial values are solver outputs—not values "
+        "estimated by multiplying the baseline result."
+    )
 
+    st.markdown("#### 3.1 · Effective inputs prepared by the model")
+    st.markdown(
+        "For each selected month, `engine.prepare()` constructs the parameters used by the LP. "
+        "The scenario factors are applied to the underlying dataset before these effective inputs are prepared."
+    )
+    st.latex(r"A_{s,t}=Supply_{s,t}\times m_{supply}\times m_{source,s}")
+    st.latex(r"C_{s,t}=Contract_{s,t}\times m_{supply}\times m_{source,s}\quad\text{(scenario shocks do not edit the Contract sheet)}")
+    st.latex(r"D_{n,t}=Demand_{n,t}\times m_{demand}\times m_{node,n}")
+    st.latex(r"GC_{s,t}=SourceCost_{s,t}\times m_{gascost}")
+    st.latex(r"U_{k,t}=BaseCapacity_k\times m_{cap}\times m_{corridor,k}\times f_{k,t}")
+    st.caption(
+        "A = source availability; C = contract quantity; D = node demand; GC = landed source cost; "
+        "U = effective corridor capacity. The m terms are the current sidebar levers."
+    )
 
-def network_figure(R, month, scen_title=""):
-    """Control-tower network in the layout of the project PPT (slide 5), driven by the LP result."""
-    I = R["I"]
-    rs = E.route_status(R, month)
-    dv = R["deliveries"] if month == "avg" else R["deliveries"][R["deliveries"].Month == month]
-    dn = dv.groupby("Node")[["Demand", "Delivered"]].mean() if month == "avg" else dv.set_index("Node")[["Demand", "Delivered"]]
-    X1, X2, XD = 4.15, 6.85, 9.15
-    pos = {"G": (0.9, 3.0), "A": (X1, 5.0), "B": (X2, 5.0), "P1": (X1, 3.5), "P2": (X1, 2.5),
-           "P3": (X2, 3.5), "P4": (X2, 2.5), "I1": (X1, 1.3), "I2": (X1, 0.55)}
-    W, H = 1.55, 0.72
-    extra = [n for n in I["N"] if n not in pos]
-    for i, n in enumerate(extra):
-        pos[n] = (X2, 1.3 - 0.75 * i)
-    fig = go.Figure()
-    shapes, ann = [], []
-    fmax = max(1e-9, rs.Flow.max())
+    st.markdown("#### 3.2 · Linear programme actually constructed by engine.py")
+    st.markdown(
+        "The following is the implementation-aligned formulation used for the scenario runs. "
+        "It should be used to interpret the calculated outputs, rather than treating the poster-level "
+        "formulation above as a complete description of every implementation detail."
+    )
+    st.markdown("**Decision variables**")
+    st.markdown(
+        "`x[a,t]` = flow on network arc; `g[s,n,t]` = source-to-node allocation accounting; "
+        "`y[n,t]` = unmet demand; `v[n,t]` = service-floor breach; `u[s,t]` = take-or-pay shortfall; "
+        "`z[i,k,t]` = enabled capacity uplift; `w[i,n,t]` = enabled virtual delivery."
+    )
+    st.latex(r"\sum_{n:(s,n,t)\ eligible}g_{s,n,t}\leq A_{s,t}\qquad\forall s,t")
+    st.latex(r"\sum_{s:(s,n,t)\ eligible}g_{s,n,t}+y_{n,t}=D_{n,t}\qquad\forall n,t")
+    st.latex(r"\sum_{a:\,to(a)=n}x_{a,t}-\sum_{a:\,from(a)=n}x_{a,t}+\sum_iw_{i,n,t}+y_{n,t}=D_{n,t}\qquad\forall n,t")
+    st.latex(r"\sum_{a\in k}x_{a,t}-\sum_i z_{i,k,t}\leq U_{k,t}\qquad\forall k,t")
+    st.latex(r"y_{n,t}-v_{n,t}\leq(1-\alpha_n)D_{n,t}\qquad\forall n,t")
+    st.latex(r"u_{s,t}+\sum_{n:(s,n,t)\ eligible}g_{s,n,t}\geq\tau_s\min(C_{s,t},A_{s,t})")
+    st.latex(r"\sum_{n:\,sector(n)=h_s,\ e_{s,n}=1}(g_{s,n,t}+y_{n,t})\geq\min\!\left(A_{s,t},\sum_{n:\,sector(n)=h_s,\ e_{s,n}=1}D_{n,t}\right)\quad\text{when configured}")
+    st.markdown(
+        "`y` is bounded between zero and demand. All decision variables are non-negative. "
+        "The priority-sector expression above is the coded accounting inequality: because `y` is "
+        "included on its left side, it must **not** be described as a guarantee that the priority-sector "
+        "gas quantity is physically delivered."
+    )
 
-    def box(x, y, w, h, line, fill, dash=None):
-        shapes.append(dict(type="rect", x0=x - w / 2, x1=x + w / 2, y0=y - h / 2, y1=y + h / 2,
-                           line=dict(color=line, width=2.5, dash=dash or "solid"), fillcolor=fill, layer="below"))
+    st.markdown("**Objective selected in the sidebar**")
+    st.latex(r"Z_{cost}=\sum_{a,t}c_a x_{a,t}+\sum_{n,t}p_n y_{n,t}+\sum_{n,t}q_n v_{n,t}+C_{mit}+10^{-4}\sum_{s,n,t}GC_{s,t}g_{s,n,t}")
+    st.latex(r"Z_{profit,loss}=\sum_{n,t}(\pi_{n,t}-o)y_{n,t}+\sum_{s,n,t}GC_{s,t}g_{s,n,t}+\sum_{s,t}GC_{s,t}u_{s,t}+\sum_{a,t}c_a x_{a,t}+C_{mit}+\sum_{n,t}p_ny_{n,t}+\sum_{n,t}q_nv_{n,t}")
+    st.caption(
+        "The profit option is solved as a minimisation of lost contribution plus costs and penalties; "
+        "this is equivalent to maximising delivered contribution less those costs, up to a constant. "
+        "In cost mode, gas purchase cost has a 0.0001 weight and take-or-pay cost is not included in that objective. "
+        "qₙ is the configured floor-breach penalty (the higher non-curtailable penalty is used for non-curtailable nodes); "
+        "Cₘᵢₜ contains capacity-uplift and virtual-delivery costs."
+    )
 
-    def arrow(x0, y0, x1, y1, color, width, head=True):
-        ann.append(dict(x=x1, y=y1, ax=x0, ay=y0, xref="x", yref="y", axref="x", ayref="y", text="",
-                        showarrow=True, arrowhead=2 if head else 0, arrowsize=0.9, arrowwidth=width, arrowcolor=color))
+    # Prepare the same unshocked inputs once. Each scenario's solved result contains its own
+    # prepared instance (R['I']), so the deltas below compare the exact LP inputs.
+    _scenario_base_I = E.prepare(work, params)
+    _scenario_runs = {}
+    with st.spinner("Applying S1–S5 and solving the five scenario LPs …"):
+        for _scenario_key in E.SCENARIOS:
+            _scenario_data = E.apply_scenario(work, _scenario_key)
+            try:
+                _scenario_result = c_solve(_scenario_data, params)
+            except Exception as _solve_error:  # noqa: BLE001
+                _scenario_result = {
+                    "status": f"Error: {type(_solve_error).__name__}",
+                    "error": str(_solve_error),
+                    "I": E.prepare(_scenario_data, params),
+                }
+            _scenario_runs[_scenario_key] = (_scenario_data, _scenario_result)
 
-    def label(x, y, text, size=12, color="#222", bg=None):
-        ann.append(dict(x=x, y=y, text=text, showarrow=False, font=dict(size=size, color=color),
-                        bgcolor=bg, xref="x", yref="y"))
+    def _scenario_period_label(_t):
+        _labels = work["settings"].get("month_labels", [])
+        return _labels[_t - 1] if 0 < _t <= len(_labels) else f"M{_t}"
 
-    # trunk from city gate to the distribution bus
-    gate_out = rs[rs.From == "G"].Flow.sum()
-    used_y = [pos[r.To][1] for r in rs.itertuples() if r.From == "G" and r.To in pos]
-    arrow(0.9 + 0.8, 3.0, 2.05, 3.0, "#333", 2 + 6 * gate_out / max(gate_out, 1e-9), head=False)
-    if used_y:
-        shapes.append(dict(type="line", x0=2.05, x1=2.05, y0=min(used_y), y1=max(used_y), line=dict(color="#333", width=4)))
-
-    corr_label_done = set()
-    for r in rs.itertuples():
-        if r.From not in pos or r.To not in pos:
-            continue
-        col = ST_COL[r.Status]
-        w = 1.2 + 9 * r.Flow / fmax if r.Flow > 1e-9 else 1.2
-        x1, y1 = pos[r.To][0] - W / 2 - 0.02, pos[r.To][1]
-        if r.From == "G":
-            x0, y0 = 2.05, y1
-        else:
-            x0, y0 = pos[r.From][0] + W / 2 + 0.02, pos[r.From][1]
-            if r.Corridor == 4 and pos[r.From][1] != pos[r.To][1]:
-                y0 += 0.15 if pos[r.To][1] < pos[r.From][1] else -0.15
-                y1 += 0.15 if pos[r.To][1] > pos[r.From][1] else -0.15
-        arrow(x0, y0, x1, y1, col, w)
-        if r.Corridor not in corr_label_done:
-            corr_label_done.add(r.Corridor)
-            sh_txt = f" · λ ₹{r.Shadow:.1f}" if (r.Shadow or 0) > 1e-6 else ""
-            icon = {"Bottleneck": "⚠ ", "Optimal": "✔ ", "Spare": "○ "}[r.Status]
-            ly = max(y0, y1) + 0.45 if r.Corridor != 4 else 4.2
-            lx = (x0 + x1) / 2 if r.Corridor != 4 else (X1 + X2) / 2
-            if r.Corridor in (3, 5):
-                ly = (pos["P1"][1] if r.Corridor == 3 else pos["I1"][1]) + 0.42
-                lx = (2.05 + X1 - W / 2) / 2
-            label(lx, ly, f"<b>{icon}Corridor {r.Corridor}</b><br>{r.CFlow:,.1f} / {r.Capacity:,.1f} · "
-                          f"{(r.Utilization or 0):.0%}<br>₹{r.Cost:.2f}/SCM{sh_txt}", 11, col, "rgba(255,255,255,0.85)")
-
-    # virtual pipeline deliveries (tag under the node instead of long lines)
-    vtag = {}
-    if len(R["mitigation"]):
-        m = R["mitigation"] if month == "avg" else R["mitigation"][R["mitigation"].Month == month]
-        nmon = len(R["I"]["T"]) if month == "avg" else 1
-        for where, vol in m[m.Where.str.startswith("Node")].groupby("Where").Volume.sum().items():
-            vtag[where.split()[-1]] = vol / nmon
-
-    # node boxes
-    box(0.9, 3.0, 1.6, 1.25, "#4C9A2A", "#E3F3D6")
-    label(0.9, 3.0, f"<b>City Gate<br>(Source) G</b><br>{gate_out:,.1f}", 14, "#2B5E12")
-    for n in I["N"]:
-        x, y = pos[n]
-        line, fill, txt = LANE.get(I["sector"][n], ("#666", "#EEE", "#222"))
-        h = H if not n.startswith("I") else 0.6
-        de = float(dn.loc[n, "Demand"]) if n in dn.index else 0.0
-        dl = float(dn.loc[n, "Delivered"]) if n in dn.index else 0.0
-        fr = dl / de if de else 1.0
-        badge = "#1E9E52" if fr >= 0.999 else ("#E0A800" if fr >= 0.9 else "#D62728")
-        box(x, y, W, h, line, fill)
-        nm = {"CNG Stations": "CNG Stations", "PNG Households": "PNG Node", "Industries": "Industrial",
-              "Commercial": "Commercial"}.get(I["sector"][n], I["sector"][n])
-        label(x, y + 0.1, f"<b>{nm} ({n})</b>", 12, txt)
-        label(x, y - 0.17, f"<span style='color:{badge}'><b>{dl:,.1f}/{de:,.1f} · {fr:.0%}</b></span>", 11, txt)
-        if n in vtag:
-            label(x, y - h / 2 - 0.13, f"🚚 +{vtag[n]:,.2f} virtual pipeline", 10, "#B8860B")
-
-    # demand boxes (right, dashed) and final arrows
-    lanes = [("CNG Retail Demand", ["A", "B"], 5.0, "CNG Stations", ["B"]),
-             ("PNG Demand", ["P1", "P2", "P3", "P4"], 3.0, "PNG Households", ["P3", "P4"]),
-             ("Industry / Commercial Demand", ["I1", "I2"], 0.92, "Industries", ["I1", "I2"])]
-    for title, members, y, sec, feeders in lanes:
-        members = [m_ for m_ in members if m_ in dn.index]
-        if not members:
-            continue
-        line, fill, txt = LANE[sec]
-        de = float(dn.loc[members, "Demand"].sum()); dl = float(dn.loc[members, "Delivered"].sum())
-        fr = dl / de if de else 1
-        box(XD, y, 1.75, 0.95, line, "rgba(255,255,255,0.6)", dash="dash")
-        label(XD, y + 0.15, f"<b>{title}</b>", 12, txt)
-        label(XD, y - 0.2, f"{dl:,.1f} / {de:,.1f} ({fr:.1%})", 11, txt)
-        for f_ in feeders:
-            if f_ in pos:
-                arrow(pos[f_][0] + W / 2 + 0.02, pos[f_][1], XD - 0.9, y, "#555", 2)
-
-    # tier legend bar
-    tiers = []
-    for sec in ["PNG Households", "CNG Stations", "Commercial", "Industries"]:
-        ns = [n for n in I["N"] if I["sector"][n] == sec]
-        if ns:
-            n = ns[0]
-            tiers.append(f"Tier {I['tier'][n]} {sec}: {I['alpha'][n]:.0%}, ₹{I['pen'][n]:.0f}/SCM")
-    shapes.append(dict(type="rect", x0=0.2, x1=10.0, y0=-0.55, y1=0.05, line=dict(color="#AAB", width=1.5),
-                       fillcolor="#F5F7FB", layer="below"))
-    label(5.1, -0.25, "<b>Priority tiers (min service / shortage penalty):</b>  " + "   ·   ".join(tiers), 11, "#333")
-
-    mlabel = "Average of all months" if month == "avg" else LABELS[month - 1]
-    fig.update_layout(shapes=shapes, annotations=ann, height=640, paper_bgcolor="white", plot_bgcolor="white",
-                      margin=dict(l=10, r=10, t=70, b=10), font=dict(color="#222"),
-                      title=dict(text=f"<b>GAS ALLOCATION NETWORK – CONTROL TOWER</b><br><span style='font-size:13px;color:#555'>"
-                                      f"City Gate → Corridors → Demand nodes · {mlabel} · {scen_title} · "
-                                      f"<span style='color:{ST_COL['Optimal']}'>■ optimal route</span> "
-                                      f"<span style='color:{ST_COL['Bottleneck']}'>■ bottleneck</span> "
-                                      f"<span style='color:#9AA3B0'>■ spare</span></span>",
-                                 x=0.5, font=dict(size=20, color="#0D2E6E")),
-                      showlegend=True, legend=dict(orientation="h", y=-0.02, font=dict(color="#222")))
-    fig.update_xaxes(visible=False, range=[-0.1, 10.15])
-    fig.update_yaxes(visible=False, range=[-0.7, 5.8])
-    return fig, rs
-
-
-def route_table(rs):
-    nm = lambda n: "City Gate" if n == "G" else n  # noqa: E731
-    t = pd.DataFrame({
-        "Route": [f"{nm(r.From)} → {r.To}" for r in rs.itertuples()],
-        "Corridor": rs.Corridor.values, "Flow": rs.Flow.values, "Corridor capacity": rs.Capacity.values,
-        "Utilisation": rs.Utilization.values, "Shadow ₹/SCM": rs.Shadow.fillna(0).values, "Cost ₹/SCM": rs.Cost.values,
-        "Status": [{"Optimal": "✅ Optimal route", "Bottleneck": "⚠️ Bottleneck", "Spare": "○ Spare"}[x] for x in rs.Status]})
-    return t
-
-
-def page_simulator():
-    st.title("⛽ Gas Allocation over Months — LP Dashboard (PuLP)")
-    sc = E.SCENARIOS[scen]
-    st.caption(f"Scenario: **{sc['title']}** · Objective: **{'max regulated profit' if objective == 'profit' else 'min cost (problem statement)'}** · "
-               f"Mitigation levers: **{'on' if params['mitigation'] else 'off'}** · 🎯 Service level: **{fsel}**")
-    tabs = st.tabs(["📥 Inputs", "📊 Results", "💰 Profitability", "🌐 Network diagram", "🛣 Corridors",
-                    "💲 Shadow prices", "🎚 Service level", "🎯 Sensitivity", "💾 Export"])
-
-    # ---------------- Inputs
-    with tabs[0]:
-        st.caption("Edit any table directly; results update immediately. The scenario selected in the sidebar is applied "
-                   "on top of these base inputs (see the **Scenarios** page).")
-        if st.button("↺ Reset all edits for this dataset"):
-            edits.pop(ds_name, None)
-            for k in list(st.session_state.keys()):
-                if str(k).startswith(f"ed|{ds_name}|"):
-                    del st.session_state[k]
-            st.rerun()
-        store = edits.setdefault(ds_name, {})
-
-        def ed(key, title, help_=None):
-            st.markdown(f"**{title}**" + (f"  \n<span style='font-size:0.85em;opacity:0.7'>{help_}</span>" if help_ else ""),
-                        unsafe_allow_html=True)
-            cur = store.get(key, base_data[key])
-            out = st.data_editor(cur, key=f"ed|{ds_name}|{key}", num_rows="fixed", width="stretch", hide_index=True)
-            if not out.equals(base_data[key]):
-                store[key] = out
-            elif key in store:
-                store.pop(key)
-
-        c1, c2 = st.columns(2)
-        with c1:
-            ed("tiers", "Tiers (service floors & penalties)", "NonCurtailable = never cut (domestic PNG)")
-            ed("nodes", "Nodes")
-        with c2:
-            ed("corridors", f"Corridors (cost ₹/SCM, capacity {UNIT})", "Rows with the same corridor number share its capacity")
-            ed("sources", "Gas sources / suppliers", "Eligible = sectors allowed to use this gas; PriorityTo = served first")
-        ed("demand", f"Demand ({UNIT})")
-        c1, c2 = st.columns(2)
-        with c1:
-            ed("contract", f"Contracted / allocated gas ({UNIT})")
-            ed("source_cost", "Landed gas cost (₹/SCM)")
-        with c2:
-            ed("supply", f"Source availability – actually delivered ({UNIT})")
-            ed("prices", "Net selling price by sector (₹/SCM)")
-        c1, c2 = st.columns(2)
-        with c1:
-            ed("cap_factor", "Corridor availability factor (1 = full)")
-        with c2:
-            ed("mitigation", "Mitigation levers (used when 'Allow mitigation levers' is ticked)")
-
-    # recompute with any edits made above
-    global DATA
-    w2 = {k: (v.copy() if isinstance(v, pd.DataFrame) else dict(v)) for k, v in base_data.items()}
-    for k, v in edits.get(ds_name, {}).items():
-        w2[k] = v
-    DATA = E.apply_scenario(D.normalize(w2), scen)
-    R = solve_now()
-
-    # ---------------- Results
-    with tabs[1]:
-        st.markdown(f"Solver status: **{R['status']}**")
-        need_ok(R)
-        kpi_row(R)
-        dv = R["deliveries"]
-        order = {"Label": [LABELS[t - 1] for t in R["I"]["T"]]}
-        c1, c2 = st.columns(2)
-        with c1:
-            m = dv.groupby(["Month", "Label", "Sector"], as_index=False).Delivered.sum().sort_values("Month")
-            fig = px.bar(m, x="Label", y="Delivered", color="Sector", color_discrete_map=SECTOR_COLORS,
-                         title=f"Monthly delivery vs demand & supply ({UNIT})", category_orders=order)
-            tot = dv.groupby(["Month", "Label"], as_index=False).Demand.sum().sort_values("Month")
-            sup = R["sources"][~R["sources"].Source.str.startswith(("UNC", "MIT"))].groupby("Month").Available.sum()
-            fig.add_trace(go.Scatter(x=tot.Label, y=tot.Demand, name="Demand", mode="lines+markers",
-                                     line=dict(color="white", dash="dash")))
-            fig.add_trace(go.Scatter(x=tot.Label, y=tot.Month.map(sup), name="Gas available", mode="lines",
-                                     line=dict(color="#E15759")))
-            chart(fig)
-        with c2:
-            sh = dv.groupby(["Month", "Label", "Sector"], as_index=False).Shortage.sum().sort_values("Month")
-            fig = px.bar(sh, x="Label", y="Shortage", color="Sector", color_discrete_map=SECTOR_COLORS,
-                         title=f"Shortage by customer type ({UNIT})", category_orders=order)
-            chart(fig)
-        c1, c2 = st.columns(2)
-        with c1:
-            hm = dv.pivot_table(index="Node", columns="Month", values="Fill_Rate").sort_index()
-            fig = px.imshow(hm.values, x=[LABELS[t - 1] for t in hm.columns], y=hm.index, color_continuous_scale="RdYlGn",
-                            zmin=0.7, zmax=1.0, text_auto=".0%", aspect="auto", title="Fill rate by node and month")
-            chart(fig, 420)
-        with c2:
-            al = R["alloc"].groupby(["Month", "Label", "Source"], as_index=False).Volume.sum().sort_values("Month")
-            fig = px.bar(al, x="Label", y="Volume", color="Source", title=f"Gas sourcing mix ({UNIT})",
-                         category_orders=order)
-            chart(fig, 420)
-        st.markdown("**Regulatory compliance of this plan**")
-        cp = E.compliance(R)
-        show(paint(cp.style.format({"Floor": "{:.0%}", "Fill (period)": "{:.2%}", "Worst node-month": "{:.1%}"}),
-                   good=cp.index[cp.Status.str.startswith("✅")], bad=cp.index[cp.Status.str.startswith("❌")]))
-        s_ = R["summary"]
-        worst = dv.groupby("Sector").apply(lambda d: d.Shortage.sum()).sort_values(ascending=False)
-        if (cp.Status.str.startswith("✅")).all():
-            rec(f"Plan is compliant at <b>{fsel}</b>: fill rate {s_['Fill_Rate']:.1%}, domestic PNG "
-                f"{s_.get('Fill_PNG Households', 1):.1%}. Shortage ({s_['Total_Shortage']:,.2f} {UNIT_SHORT}) falls mainly on "
-                f"<b>{worst.index[0]}</b>, as the priority rules intend.")
-        else:
-            br = ", ".join(cp[cp.Status.str.startswith("❌")].Sector)
-            rec(f"Floor breached for <b>{br}</b> – tick <i>Allow mitigation levers</i> or see <i>Scarcity diagnosis & response</i> "
-                "for the optimised plan that restores compliance.")
-        st.markdown("**Delivery detail**")
-        show(dv.drop(columns=["Month"]).style.format({"Demand": "{:,.3f}", "Delivered": "{:,.3f}", "Shortage": "{:,.3f}",
-                                                      "Required": "{:,.3f}", "Floor_Violation": "{:,.3f}",
-                                                      "Fill_Rate": "{:.1%}", "Price": "{:,.2f}", "Revenue": "{:,.1f}"}))
-
-    # ---------------- Profitability
-    with tabs[2]:
-        need_ok(R)
-        s = R["summary"]
-        c = st.columns(5)
-        c[0].metric("Revenue", money(s["Revenue"], SPU))
-        c[1].metric("Gas cost", money(s["Gas_Cost"], SPU))
-        c[2].metric("Network + mitigation + ToP", money(s["Transport_Cost"] + s["Mitigation_Cost"] + s["TakeOrPay_Cost"], SPU))
-        c[3].metric("Profit (EBITDA)", money(s["Profit"], SPU))
-        vol = s["Total_Demand"] - s["Total_Shortage"]
-        c[4].metric("EBITDA / SCM", f"₹{s['Profit'] / max(vol, 1e-9):.2f}")
-        sp = E.sector_pnl(R)
-        loss = sp[sp.Margin < 0]
-        if len(loss):
-            st.error("⚠️ Loss-making segment(s): " + ", ".join(loss.Sector) +
-                     ". Re-price (CNG/I&C are market-priced), shift cheaper eligible gas, or curtail above-floor volume.")
-        else:
-            st.success("✅ No segment is loss-making under this plan.")
-        mlab, mdiv = money_unit(SPU)
-        c1, c2 = st.columns(2)
-        with c1:
-            spp = sp.melt(id_vars="Sector", value_vars=["Avg_Price", "Avg_Gas_Cost", "Margin_per_SCM"], var_name="Metric", value_name="₹/SCM")
-            fig = px.bar(spp, x="Sector", y="₹/SCM", color="Metric", barmode="group", title="Price, gas cost and margin per SCM by sector")
-            chart(fig)
-        with c2:
-            mp = E.monthly_pnl(R)
-            mp["Profit_disp"] = to_money(mp.Profit, SPU)
-            fig = px.bar(mp, x="Label", y="Profit_disp", title=f"Monthly profit ({mlab})",
-                         color=np.where(mp.Profit < 0, "Loss", "Profit"), color_discrete_map={"Loss": "#E15759", "Profit": "#59A14F"})
-            chart(fig)
-        sp_disp = sp.copy()
-        for col_ in ["Revenue", "Gas_Cost", "Network_Cost", "Opex", "Margin"]:
-            sp_disp[col_] = to_money(sp_disp[col_], SPU)
-        st.markdown(f"**Segment P&L ({mlab})**")
-        best_i = sp.Margin_per_SCM.idxmax() if len(sp) else None
-        rec(f"Highest margin: <b>{sp.loc[best_i, 'Sector']}</b> (₹{sp.loc[best_i, 'Margin_per_SCM']:.2f}/SCM) – serve it fully "
-            "above the regulatory floors. " + ("Loss segments must be re-priced or curtailed above their floor."
-                                               if len(loss) else "All segments are profitable."))
-        show(paint(sp_disp.style, good=[best_i], bad=list(loss.index)).format({"Volume": "{:,.2f}", "Revenue": "{:,.2f}", "Gas_Cost": "{:,.2f}", "Network_Cost": "{:,.2f}",
-                                   "Opex": "{:,.2f}", "Margin": "{:,.2f}", "Margin_per_SCM": "{:,.2f}", "Avg_Price": "{:,.2f}",
-                                   "Avg_Gas_Cost": "{:,.2f}"}))
-        su = R["sources"][~R["sources"].Source.isin(["UNC"])].groupby("Source", as_index=False)[["Contract", "Available", "Used", "ToP_Unused", "Shortfall_vs_Contract"]].sum()
-        st.markdown(f"**Source utilisation ({UNIT_SHORT}, horizon total)**")
-        show(su.style.format({c_: "{:,.2f}" for c_ in su.columns if c_ != "Source"}))
-        if len(R["mitigation"]):
-            st.markdown("**Mitigation actions chosen by the optimiser**")
-            show(R["mitigation"].drop(columns=["Month"]).style.format({"Volume": "{:,.3f}", "Cost": "{:,.2f}"}))
-
-    # ---------------- Network
-    with tabs[3]:
-        need_ok(R)
-        opts = ["avg"] + R["I"]["T"]
-        mo = st.selectbox("Month", opts, format_func=lambda t: "Average of all months" if t == "avg" else LABELS[t - 1])
-        fig, rs = network_figure(R, mo, E.SCENARIOS[scen]["title"].split(" (")[0])
-        st.plotly_chart(fig, width="stretch")
-        st.caption("Layout as in the project network diagram: City Gate → C1 → CNG A → C2 → CNG B; City Gate → C3 → PNG P1,P2 → "
-                   "C4 → PNG P3,P4; City Gate → C5 → Industrial I1 / Commercial I2. Line width = flow; green = optimal route chosen "
-                   "by the LP, red = bottleneck (full and shadow price > 0), grey = spare link; dotted yellow = virtual pipeline. "
-                   "Changes with scenario, sidebar levers, inputs and month.")
-        rt = route_table(rs)
-        st.markdown("**Route summary**")
-        show(paint(rt.style.format({"Flow": "{:,.2f}", "Corridor capacity": "{:,.2f}", "Utilisation": "{:.0%}",
-                                    "Shadow ₹/SCM": "{:.2f}", "Cost ₹/SCM": "{:.2f}"}),
-                   good=rt.index[rs.Status.values == "Optimal"], bad=rt.index[rs.Status.values == "Bottleneck"]))
-        used = rt[rs.Status.values != "Spare"]
-        bn = rs[rs.Status == "Bottleneck"].sort_values("Shadow", ascending=False)
-        msg = "Optimal routing: " + "; ".join(used.Route.tolist()) + ". "
-        if len(bn):
-            b0 = bn.iloc[0]
-            msg += (f"Corridor {b0.Corridor} is the bottleneck (shadow ₹{b0.Shadow:.2f}/SCM) – relieve it first "
-                    "(line-pack now, augmentation next).")
-        else:
-            msg += "No corridor is a bottleneck in this view – the network can carry all gas the plan supplies."
-        rec(msg)
-
-    # ---------------- Corridors
-    with tabs[4]:
-        need_ok(R)
-        ut = R["util"]
-        hm = ut.pivot_table(index="Corridor", columns="Month", values="Utilization")
-        fig = px.imshow(hm.values, x=[LABELS[t - 1] for t in hm.columns], y=[f"Corridor {k}" for k in hm.index],
-                        color_continuous_scale="RdYlGn_r", zmin=0.5, zmax=1.0, text_auto=".0%", aspect="auto",
-                        title="Corridor utilisation (flow / capacity)")
-        chart(fig, 360)
-        fig = px.line(ut.assign(Corr=lambda d: "Corridor " + d.Corridor.astype(str)), x="Label", y="Flow", color="Corr",
-                      title=f"Corridor flow ({UNIT}) – dashed = capacity", markers=True)
-        for k, g_ in ut.groupby("Corridor"):
-            fig.add_trace(go.Scatter(x=g_.Label, y=g_.Capacity, mode="lines", line=dict(dash="dash", width=1),
-                                     name=f"Cap C{k}", showlegend=False))
-        chart(fig)
-        shc = R["shadow"][R["shadow"].Type == "Corridor capacity"].assign(Corridor=lambda d: d.Item.str.split().str[-1].astype(int))
-        cs = ut.groupby("Corridor").agg(**{"Avg utilisation": ("Utilization", "mean"), "Peak utilisation": ("Utilization", "max"),
-                                           "Months ≥ 99 %": ("Utilization", lambda x: int((x >= 0.99).sum()))})
-        cs["Avg shadow ₹/SCM"] = shc.groupby("Corridor").Shadow_Price.mean()
-        cs["Months binding"] = shc.groupby("Corridor").Binding.sum().astype(int)
-        cs = cs.reset_index()
-        top = cs["Avg shadow ₹/SCM"].idxmax()
-        st.markdown("**Corridor summary**")
-        show(paint(cs.style.format({"Avg utilisation": "{:.1%}", "Peak utilisation": "{:.1%}", "Avg shadow ₹/SCM": "{:.2f}"}),
-                   good=[top] if cs.loc[top, "Avg shadow ₹/SCM"] > 1e-6 else []))
-        if cs.loc[top, "Avg shadow ₹/SCM"] > 1e-6:
-            rec(f"Augment <b>Corridor {cs.loc[top, 'Corridor']}</b> first: binding in {cs.loc[top, 'Months binding']} months, "
-                f"worth ₹{cs.loc[top, 'Avg shadow ₹/SCM']:.2f}/SCM on average. Corridors with low peak use have spare capacity.")
-        else:
-            rec("No corridor is binding – pipeline capacity is not the constraint in this scenario; focus on gas supply.")
-        with st.expander("Monthly corridor detail"):
-            show(ut.drop(columns=["Month"]).style.format({"Flow": "{:,.3f}", "Capacity": "{:,.3f}", "Uplift": "{:,.3f}",
-                                                          "Design_Capacity": "{:,.3f}", "Utilization": "{:.1%}"}))
-
-    # ---------------- Shadow prices
-    with tabs[5]:
-        need_ok(R)
-        alt = st.select_slider("Alter capacity / supply / demand by", options=[-0.2, -0.1, -0.05, 0.05, 0.1, 0.2, 0.3],
-                               value=0.1, format_func=lambda v: f"{v:+.0%}")
-        with st.spinner("Re-solving for each constraint …"):
-            si = c_shadow_impact(DATA, params, alt)
-        sh = R["shadow"]
-        top = si.sort_values("Actual objective gain (re-solve)", ascending=False).iloc[0]
-        c = st.columns(3)
-        c[0].metric("Highest-value constraint", top["Constraint"])
-        c[1].metric("Avg shadow price (all supply & corridors)",
-                    f"₹{sh[sh.Type.isin(['Source availability', 'Corridor capacity'])].Shadow_Price.mean():.2f}/SCM")
-        c[2].metric(f"Objective gain from {alt:+.0%}", money(top["Actual objective gain (re-solve)"], SPU))
-        st.caption("Estimated gain = Σ shadow price × extra units (linear). Actual = full re-solve. Linear estimates overstate the gain "
-                   "once another constraint takes over. A corridor shows ₹0 while gas supply, not pipeline capacity, is the limit. "
-                   "Corridors 3 & 4 serve non-curtailable households, so they are kept with spare capacity: try scenario S4 or "
-                   "−10 % to see their value.")
-        c1, c2 = st.columns(2)
-        with c1:
-            m = si.melt(id_vars="Constraint", value_vars=["Est. objective gain (linear)", "Actual objective gain (re-solve)"])
-            m["value"] = to_money(m["value"], SPU)
-            fig = px.bar(m, x="Constraint", y="value", color="variable", barmode="group",
-                         title=f"Objective gain from {alt:+.0%} ({money_unit(SPU)[0]})")
-            chart(fig)
-        with c2:
-            sp_ = sh[sh.Type.isin(["Source availability", "Corridor capacity"])]
-            fig = px.line(sp_, x="Label", y="Shadow_Price", color="Item", title="Shadow price by month (₹/SCM)", markers=True)
-            chart(fig)
-        hm = sp_.pivot_table(index="Item", columns="Month", values="Shadow_Price")
-        fig = px.imshow(hm.values, x=[LABELS[t - 1] for t in hm.columns], y=hm.index, text_auto=".1f", aspect="auto",
-                        color_continuous_scale="Blues", title="Shadow-price heat-map (₹/SCM)")
-        chart(fig, 380)
-        st.markdown("**Impact of shadow prices on total cost / profit and on each corridor**")
-        si_disp = si.copy()
-        gi = si["Actual objective gain (re-solve)"].idxmax()
-        good_si = [gi] if si.loc[gi, "Actual objective gain (re-solve)"] > 1e-6 else []
-        for col_ in ["Est. objective gain (linear)", "Actual objective gain (re-solve)", "Change in profit", "Change in total cost"]:
-            si_disp[col_] = to_money(si_disp[col_], SPU)
-        show(paint(si_disp.style, good=good_si).format({c_: "{:,.2f}" for c_ in si_disp.columns if c_ not in ("Constraint", "Months binding")}
-                                  | {"Avg util": "{:.1%}", "Peak util": "{:.1%}"}, na_rep="–"))
-        if good_si:
-            rec(f"Relax <b>{si.loc[gi, 'Constraint']}</b> first: {alt:+.0%} gives {money(si.loc[gi, 'Actual objective gain (re-solve)'], SPU)} "
-                f"(avg shadow ₹{si.loc[gi, 'Avg shadow (₹/SCM)']:.2f}/SCM, binding {int(si.loc[gi, 'Months binding'])} months). "
-                "Do it only if the cost per SCM is below the shadow price.")
-        else:
-            rec("No constraint gains from this change – supply and corridors are not limiting at this setting.")
-        st.markdown(f"**Demand alteration – {alt:+.0%} demand at each node**")
-        st.caption("Marginal profit = extra profit per extra SCM demanded. Nodes behind a bottleneck corridor, or served from expensive "
-                   "spot gas, earn the least (or lose).")
-        di = c_demand_impact(DATA, params, alt)
-        di_disp = di.copy()
-        for col_ in ["Change in objective", "Change in real cost (gas+network)", "Change in profit"]:
-            di_disp[col_] = to_money(di_disp[col_], SPU)
-        bi, wi = di["Marginal profit ₹/extra SCM"].idxmax(), di["Marginal profit ₹/extra SCM"].idxmin()
-        show(paint(di_disp.style, good=[bi], bad=[wi] if di.loc[wi, "Marginal profit ₹/extra SCM"] < 0 else []).format(
-            {c_: "{:,.2f}" for c_ in di_disp.columns if c_ not in ("Node", "Sector")} | {"Extra served (share)": "{:.0%}"}, na_rep="–"))
-        rec(f"Grow sales first at <b>{di.loc[bi, 'Node']}</b> ({di.loc[bi, 'Sector']}): ₹{di.loc[bi, 'Marginal profit ₹/extra SCM']:.2f} "
-            f"profit per extra SCM. Least attractive: {di.loc[wi, 'Node']} (₹{di.loc[wi, 'Marginal profit ₹/extra SCM']:.2f}).")
-        with st.expander("All dual values (incl. node marginal cost and service-floor duals)"):
-            show(sh.drop(columns=["Month"]))
-
-    # ---------------- Service level
-    with tabs[6]:
-        need_ok(R)
-        st.caption("Uniform minimum service floor for every curtailable node, 70% → 95% in 5% steps (domestic PNG stays at 100 %; "
-                   "other levers as set in the sidebar). Select a floor in the sidebar to apply it everywhere.")
-        with st.spinner("Solving 6 service levels …"):
-            sv = c_service(DATA, params)
-        ok = sv[sv["Feasible"] != "No"]
-        c1, c2 = st.columns(2)
-        with c1:
-            fig = go.Figure()
-            fig.add_trace(go.Bar(x=[f"{a:.0%}" for a in ok["Service floor"]], y=to_money(ok[HEAD], SPU), name=HEAD))
-            fig.add_trace(go.Scatter(x=[f"{a:.0%}" for a in ok["Service floor"]], y=ok["Shortage"], name=f"Shortage ({UNIT_SHORT})",
-                                     yaxis="y2", mode="lines+markers"))
-            fig.add_trace(go.Scatter(x=[f"{a:.0%}" for a in ok["Service floor"]], y=ok["Floor breach"], name="Floor breach",
-                                     yaxis="y2", mode="lines+markers", line=dict(dash="dot")))
-            fig.update_layout(title=f"{HEAD} & shortage vs service floor", yaxis=dict(title=money_unit(SPU)[0]),
-                              yaxis2=dict(overlaying="y", side="right", title=UNIT_SHORT))
-            chart(fig)
-        with c2:
-            fc = [c_ for c_ in ok.columns if c_.startswith("Fill ")]
-            m = ok.melt(id_vars="Service floor", value_vars=fc + ["Fill rate"])
-            m["Service floor"] = m["Service floor"].map(lambda a: f"{a:.0%}")
-            fig = px.line(m, x="Service floor", y="value", color="variable", markers=True, title="Fill rate by sector vs floor")
-            fig.update_yaxes(tickformat=".0%")
-            chart(fig)
-        feas = sv[sv["Feasible"] == "Yes"]
-        rec_i = None
-        if len(feas):
-            if objective == "profit":
-                cand = feas[feas["Profit"] >= feas["Profit"].max() - 0.01 * abs(feas["Profit"].max())]
+    def _scenario_operation_table(_key):
+        _rows = []
+        _T = len(E.months_of(work))
+        _from = int(params.get("t_from", 1))
+        _to = int(params.get("t_to") or _T)
+        for _op in E.SCENARIOS[_key].get("ops", []):
+            _kind = _op["kind"]
+            _idx = E._window(_T, _op["window"])
+            _active_idx = [t for t in _idx if _from <= t <= _to]
+            _periods = ", ".join(_scenario_period_label(t) for t in _active_idx) or "Outside selected solve horizon"
+            if _kind in ("supply", "cost"):
+                _tbl = "supply" if _kind == "supply" else "source_cost"
+                _ids = work[_tbl]["Source"].astype(str).tolist()
+                _hits = [s for s in _ids if s in _op["match"]]
+                if not _hits and len(_ids) == 1 and "G" in _op["match"]:
+                    _hits = _ids
+                _target = ", ".join(_hits) if _hits else "No matching source ID in this dataset"
+                _parameter = "Source availability A[s,t]" if _kind == "supply" else "Landed source cost GC[s,t]"
+                _equation = "A := A × factor" if _kind == "supply" else "GC := GC × factor"
+            elif _kind == "cap":
+                _ids = work["cap_factor"]["Corridor"].astype(int).tolist()
+                _hits = [str(k) for k in _ids if k in _op["match"]]
+                _target = "Corridor(s) " + ", ".join(_hits) if _hits else "No matching corridor in this dataset"
+                _parameter = "Corridor availability factor f[k,t]"
+                _equation = "f := f × factor; therefore U := U × factor"
             else:
-                cand = feas[feas["Total cost"] <= feas["Total cost"].min() + 0.01 * abs(feas["Total cost"].min())]
-            rec_i = cand["Service floor"].idxmax()
-            r_ = sv.loc[rec_i]
-            rec(f"Recommended uniform service level: <b>{r_['Service floor']:.0%}</b> – the highest floor met without breach while "
-                f"{HEAD.lower()} stays within 1 % of the best ({money(r_[HEAD], SPU)}). Higher floors "
-                + ("need mitigation or cost more." if rec_i != sv.index[-1] else "are all affordable here."))
-        else:
-            rec("No uniform floor can be met without breach – enable mitigation levers or lower the floor.")
-        disp = sv.copy()
-        for col_ in ["Objective", "Total cost", "Profit", "Transport", "Gas cost", "Shortage penalty", "Objective vs previous"]:
-            if col_ in disp:
-                disp[col_] = to_money(disp[col_], SPU)
-        show(paint(disp.style, good=[rec_i] if rec_i is not None else [], bad=disp.index[disp["Feasible"] != "Yes"]).format({c_: "{:,.2f}" for c_ in disp.columns if c_ not in ("Feasible",)}
-                               | {"Service floor": "{:.0%}", "Fill rate": "{:.2%}"} | {c_: "{:.2%}" for c_ in disp.columns if c_.startswith("Fill ")},
-                               na_rep="–"))
+                _sectors = work["nodes"][work["nodes"]["Sector"].isin(_op["match"])]
+                _target = ", ".join(_sectors["Node"].astype(str).tolist()) or "No matching sector/node in this dataset"
+                _parameter = "Node demand D[n,t]"
+                _equation = "D := D × factor"
+            _rows.append({
+                "Input changed": _parameter,
+                "Matched target(s)": _target,
+                "Scenario factor": f"× {_op['factor']:.2f}",
+                "Formula applied": _equation,
+                "Affected periods in selected solve": _periods,
+            })
+        if not _rows:
+            _rows.append({
+                "Input changed": "No additional scenario shock",
+                "Matched target(s)": "All selected sources, nodes and corridors remain at dataset values",
+                "Scenario factor": "× 1.00",
+                "Formula applied": "Baseline inputs are passed to engine.prepare()",
+                "Affected periods in selected solve": "All selected months",
+            })
+        return pd.DataFrame(_rows)
 
-    # ---------------- Sensitivity
-    with tabs[7]:
-        need_ok(R)
-        st.caption("Each run re-solves the LP around your data and current scenario & levers.")
-        res = st.session_state.setdefault("sens", {})
-        st.markdown(f"**Tornado – impact of ±x% change on {HEAD.lower()}**")
-        chg = st.number_input("Change (%)", 1, 50, 10)
-        if st.button("Run tornado"):
-            with st.spinner("Running tornado …"):
-                res["tornado"] = c_tornado(DATA, params, chg / 100)
-        if "tornado" in res:
-            b, tor = res["tornado"]
-            m = tor.melt(id_vars="Parameter", value_vars=["Low (−)", "High (+)"])
-            m["value"] = to_money(m["value"], SPU)
-            fig = px.bar(m, y="Parameter", x="value", color="variable", orientation="h", barmode="overlay",
-                         title=f"Change in {HEAD.lower()} vs base {money(b, SPU)} ({money_unit(SPU)[0]})")
-            chart(fig, 480)
-            tp = tor.iloc[-1]
-            rec(f"<b>{tp.Parameter}</b> moves {HEAD.lower()} the most (swing {money(tp.Swing, SPU)} for ±{chg}%) – "
-                "monitor and hedge this input first; parameters at the bottom barely matter.")
-        st.markdown("**One-way sweep**")
-        c1, c2 = st.columns([2, 3])
-        with c1:
-            prm = st.selectbox("Parameter", list(E.TORNADO_PARAMS.keys()))
-        with c2:
-            lo, hi = st.slider("Range", 0.3, 2.0, (0.5, 1.5), 0.05)
-        if st.button("Run sweep"):
-            with st.spinner("Sweeping …"):
-                res["sweep"] = (prm, c_sweep(DATA, params, prm, lo, hi))
-        if "sweep" in res:
-            prm_, sw = res["sweep"]
-            c1, c2 = st.columns(2)
-            with c1:
-                fig = px.line(sw.assign(H=to_money(sw.Headline, SPU)), x="Multiplier", y="H", markers=True,
-                              title=f"{HEAD} vs {prm_} ({money_unit(SPU)[0]})")
-                chart(fig, 320)
-            with c2:
-                fig = px.line(sw, x="Multiplier", y="Fill rate", markers=True, title=f"Fill rate vs {prm_}")
-                fig.update_yaxes(tickformat=".0%")
-                chart(fig, 320)
-            ok_ = sw[sw["Fill rate"] >= 0.95]
-            rec(f"For <b>{prm_}</b>, fill rate stays ≥ 95 % for multipliers "
-                + (f"{ok_.Multiplier.min():.2f}–{ok_.Multiplier.max():.2f}." if len(ok_) else "– none in this range; act on this input."))
-        st.markdown(f"**Two-way: supply × demand → {HEAD.lower()}**")
-        if st.button("Run heat-map (25 solves)"):
-            with st.spinner("Running 25 solves …"):
-                res["heat"] = c_heat(DATA, params)
-        if "heat" in res:
-            Z, F = res["heat"]
-            grid = ["80%", "90%", "100%", "110%", "120%"]
-            c1, c2 = st.columns(2)
-            with c1:
-                fig = px.imshow(to_money(pd.DataFrame(Z), SPU).values, x=[f"Supply {g_}" for g_ in grid], y=[f"Demand {g_}" for g_ in grid],
-                                text_auto=".1f", aspect="auto", color_continuous_scale="RdYlGn" if objective == "profit" else "RdYlGn_r",
-                                title=f"{HEAD} ({money_unit(SPU)[0]})")
-                chart(fig, 400)
-            with c2:
-                fig = px.imshow(F, x=[f"Supply {g_}" for g_ in grid], y=[f"Demand {g_}" for g_ in grid], text_auto=".1%",
-                                aspect="auto", color_continuous_scale="RdYlGn", zmin=0.7, zmax=1.0, title="Fill rate")
-                chart(fig, 400)
-            Fd = pd.DataFrame(F, index=grid, columns=grid)
-            safe = [g_ for g_ in grid if Fd.loc["100%", g_] >= 0.95]
-            rec("At today's demand, fill rate ≥ 95 % needs supply of at least "
-                + (f"<b>{safe[0]}</b> of the base." if safe else "<b>more than 120 %</b> – supply is the binding issue."))
+    def _scenario_parameter_deltas(_base_I, _case_I):
+        _rows = []
+        _specs = [
+            ("A", "Source availability A[s,t]", UNIT),
+            ("GC", "Landed source cost GC[s,t]", "₹/SCM"),
+            ("D", "Node demand D[n,t]", UNIT),
+            ("U", "Effective corridor capacity U[k,t]", UNIT),
+        ]
+        for _dict_name, _label, _unit in _specs:
+            _before = _base_I[_dict_name]
+            _after = _case_I[_dict_name]
+            for _key in _before:
+                _b = float(_before[_key])
+                _a = float(_after.get(_key, _b))
+                if abs(_a - _b) <= 1e-8:
+                    continue
+                _item, _t = _key
+                if _dict_name in ("A", "GC"):
+                    _entity = _case_I.get("src_names", {}).get(_item, str(_item))
+                elif _dict_name == "D":
+                    _entity = f"{_item} ({_case_I.get('sector', {}).get(_item, '')})"
+                else:
+                    _entity = f"Corridor {_item}"
+                _rows.append({
+                    "Prepared LP parameter": _label,
+                    "Source / node / corridor": _entity,
+                    "Period": _scenario_period_label(_t),
+                    "Baseline value": _b,
+                    "Scenario value": _a,
+                    "Scenario ÷ baseline": (_a / _b) if abs(_b) > 1e-10 else np.nan,
+                    "Unit": _unit,
+                })
+        return pd.DataFrame(_rows)
 
-    # ---------------- Export
-    with tabs[8]:
-        need_ok(R)
-        st.caption("Workbook contains: summary, scenario settings, deliveries, shortage matrix, flows, corridor utilisation, gas "
-                   "allocation by source, source utilisation, mitigation, shadow prices, shadow & demand impact, service-level sweep, "
-                   "segment P&L, compliance, any sensitivity runs you executed, and the input tables.")
-        st.download_button("⬇ Download results (.xlsx)", build_export(R), file_name="cgd_gas_allocation_results.xlsx",
-                           width="content")
+    _formulation_impact = {
+        "S1": (
+            "Reference run: no scenario multiplier is applied. The baseline values enter the source, "
+            "allocation, network-balance, corridor and service-floor constraints unchanged."
+        ),
+        "S2": (
+            "APM and NWG availability are reduced. This tightens the source-availability RHS A[s,t]. "
+            "For affected sources, the take-or-pay RHS uses τ×min(C,A), so it can also change; the "
+            "configured source-priority RHS can change with A. The contract quantity C itself is not "
+            "multiplied by the scenario factor. The LP then re-optimises g, y and network flows."
+        ),
+        "S3": (
+            "Term RLNG and spot RLNG availability are reduced, tightening Σg≤A. Their landed costs "
+            "GC also rise, changing the gas-cost terms in the objective and, in profit mode, the "
+            "take-or-pay shortfall cost. In cost mode, gas cost retains its coded 0.0001 objective weight. "
+            "The contract sheet C is not directly changed by the scenario."
+        ),
+        "S4": (
+            "The availability factor f[k,t] falls for the selected corridors, so effective capacity "
+            "U[k,t] falls in Σx−Σz≤U. If capacity-uplift mitigation is enabled, its configured upper "
+            "bound is also calculated from the reduced U. Source availability and node demand are not "
+            "directly changed by S4."
+        ),
+        "S5": (
+            "CNG, industrial and commercial demand increases, changing D[n,t] in both the source-"
+            "allocation balance and network-node balance, the service-floor RHS, the shortage upper "
+            "bound and any configured priority-sector RHS. Spot RLNG availability also falls, tightening "
+            "its source-availability constraint and potentially changing its take-or-pay RHS. In profit "
+            "mode, changed shortages also affect lost contribution (π−o)y."
+        ),
+    }
 
+    _base_result = _scenario_runs["S1"][1]
+    _base_summary = _base_result.get("summary", {}) if _base_result.get("status") == "Optimal" else {}
 
-def build_export(R):
-    bio = io.BytesIO()
-    s = R["summary"]
-    with pd.ExcelWriter(bio, engine="openpyxl") as xw:
-        summ = pd.DataFrame([(k, v) for k, v in s.items()], columns=["Metric", "Value"])
-        summ.loc[len(summ)] = ("Money unit", f"Values × {SPU:g} = ₹ (₹/SCM × {UNIT})")
-        summ.to_excel(xw, sheet_name="Summary", index=False)
-        sett = {**{k: str(v) for k, v in params.items()}, "scenario": E.SCENARIOS[scen]["title"], "dataset": S_["name"]}
-        pd.DataFrame(list(sett.items()), columns=["Setting", "Value"]).to_excel(xw, sheet_name="Scenario", index=False)
-        R["deliveries"].to_excel(xw, sheet_name="Deliveries", index=False)
-        R["deliveries"].pivot_table(index="Node", columns="Label", values="Shortage", sort=False).to_excel(xw, sheet_name="Shortage_Matrix")
-        R["flows"].to_excel(xw, sheet_name="Flows", index=False)
-        R["util"].to_excel(xw, sheet_name="Corridor_Utilization", index=False)
-        R["alloc"].to_excel(xw, sheet_name="Gas_Allocation", index=False)
-        R["sources"].to_excel(xw, sheet_name="Source_Utilization", index=False)
-        R["mitigation"].to_excel(xw, sheet_name="Mitigation", index=False)
-        R["shadow"].to_excel(xw, sheet_name="Shadow_Prices", index=False)
-        E.sector_pnl(R).to_excel(xw, sheet_name="Segment_PnL", index=False)
-        E.monthly_pnl(R).to_excel(xw, sheet_name="Monthly_PnL", index=False)
-        E.compliance(R).to_excel(xw, sheet_name="Compliance", index=False)
-        try:
-            c_shadow_impact(DATA, params, 0.1).to_excel(xw, sheet_name="Shadow_Impact", index=False)
-            c_demand_impact(DATA, params, 0.1).to_excel(xw, sheet_name="Demand_Impact", index=False)
-            c_service(DATA, params).to_excel(xw, sheet_name="Service_Level", index=False)
-        except Exception:  # noqa: BLE001
-            pass
-        res = st.session_state.get("sens", {})
-        if "tornado" in res:
-            res["tornado"][1].to_excel(xw, sheet_name="Tornado", index=False)
-        if "sweep" in res:
-            res["sweep"][1].to_excel(xw, sheet_name="Sweep_" + res["sweep"][0][:20].replace(" ", "_"), index=False)
-        if "heat" in res:
-            pd.DataFrame(res["heat"][0], index=[f"Demand {g}" for g in (0.8, 0.9, 1.0, 1.1, 1.2)],
-                         columns=[f"Supply {g}" for g in (0.8, 0.9, 1.0, 1.1, 1.2)]).to_excel(xw, sheet_name="Heatmap")
-        dg = st.session_state.get("last_diag")
-        if dg is not None:
-            dg.to_excel(xw, sheet_name="Diagnosis", index=False)
-        for sheet, key in D.KEYMAP.items():
-            DATA[key].to_excel(xw, sheet_name=f"Input_{sheet}"[:31], index=False)
-    return bio.getvalue()
+    st.markdown("#### 3.3 · Results for each scenario — input change first, solver calculation second")
+    st.caption(
+        f"Dataset: {S_['name']} · Objective: {objective} · Selected solve months: "
+        f"{_scenario_period_label(params.get('t_from', 1))} to {_scenario_period_label(params.get('t_to') or len(E.months_of(work)))} · "
+        f"Mitigation: {'ON' if params.get('mitigation') else 'OFF'}. "
+        "Scenario windows are calculated as fractions of the selected dataset horizon by engine._window; "
+        "they are not fixed calendar dates."
+    )
 
+    for _key, _scenario in E.SCENARIOS.items():
+        with st.expander(_scenario["title"], expanded=(_key == scen)):
+            st.markdown(_scenario["problem"])
+            st.caption("This is a modeled stress-test case. Its scenario label does not establish that the event occurred in the selected dataset period.")
 
-# ======================================================================================
-# Page: Scenarios
-# ======================================================================================
-def page_scenarios():
-    st.title("🧪 Five real-world CGD scarcity scenarios")
-    st.caption("Each scenario is applied on top of the selected dataset and inputs. Select one in the sidebar to "
-               "explore it in the Simulator and the Diagnosis page.")
-    for key, sc in E.SCENARIOS.items():
-        icon = {"Reference": "🟢", "Supplier": "🔴", "MGL": "🔵"}[sc["side"]]
-        with st.expander(f"{icon} {sc['title']}", expanded=(key == scen)):
-            st.markdown(f"**What happens:** {sc['problem']}")
-            st.markdown(f"**Real-world basis:** {sc['real']}")
-            if sc["ops"]:
-                T = len(E.months_of(work))
-                rows = []
-                for op in sc["ops"]:
-                    mths = E._window(T, op["window"])
-                    rows.append({"Shock on": op["kind"], "Applies to": ", ".join(map(str, op["match"])),
-                                 "Factor": f"×{op['factor']:.2f}",
-                                 "Months": f"{LABELS[mths[0] - 1]} – {LABELS[mths[-1] - 1]}"})
-                show(pd.DataFrame(rows))
-    st.subheader("Side-by-side comparison")
-    p0 = dict(params)
-    with st.spinner("Solving all 5 scenarios …"):
-        cs = c_compare(work, p0)
-    mlab = money_unit(SPU)[0]
-    disp = cs.copy()
-    for col_ in ["Profit", "Total cost", "Revenue", "Gas cost"]:
-        disp[col_] = to_money(disp[col_], SPU)
-    bi = cs["Profit"].idxmax(); wi = cs["Profit"].idxmin()
-    rec(f"Most resilient: <b>{cs.loc[bi, 'Scenario']}</b>; hardest hit: <b>{cs.loc[wi, 'Scenario']}</b> "
-        f"(profit {money(cs.loc[wi, 'Profit'] - cs.loc[bi, 'Profit'], SPU)} vs best). Use <i>Compare scenarios</i> to see the optimised response for each.")
-    show(paint(disp.drop(columns=["Key"]).style, good=[bi], bad=[wi]).format({"Profit": "{:,.1f}", "Total cost": "{:,.1f}", "Revenue": "{:,.1f}",
-                                                  "Gas cost": "{:,.1f}", "Shortage": "{:,.2f}", "Fill rate": "{:.2%}"}
-                                                 | {c_: "{:.2%}" for c_ in disp.columns if c_.startswith("Fill_")}))
-    c1, c2 = st.columns(2)
-    with c1:
-        fig = px.bar(disp, x="Key", y=HEAD if HEAD in disp else "Profit", color="Expected side",
-                     color_discrete_map={"Reference": "#59A14F", "Supplier": "#E15759", "MGL": "#4E79A7"},
-                     title=f"{HEAD} by scenario ({mlab})", hover_name="Scenario")
-        chart(fig)
-    with c2:
-        fc = [c_ for c_ in cs.columns if c_.startswith("Fill_") and c_ != "Fill_Rate"]
-        m = cs.melt(id_vars="Key", value_vars=fc)
-        m["variable"] = m["variable"].str.replace("Fill_", "")
-        fig = px.bar(m, x="Key", y="value", color="variable", barmode="group", color_discrete_map=SECTOR_COLORS,
-                     title="Fill rate by sector and scenario")
-        fig.update_yaxes(tickformat=".0%", range=[0.6, 1.01])
-        chart(fig)
-    st.subheader("Who created the scarcity? (diagnosis of all 5)")
-    with st.spinner("Diagnosing all 5 scenarios …"):
-        cd = c_compare_diag(work, p0)
-    cd["Diagnosed"] = cd["Diagnosed"].map({"supplier": "🔴 Supplier-side", "mgl": "🔵 MGL-side", "both": "🟠 Both",
-                                           "none": "🟢 No physical scarcity"})
-    show(cd.drop(columns=["Key"]).style.format({"Physical shortage": "{:,.2f}", "Supplier": "{:,.2f}", "MGL procurement": "{:,.2f}",
-                                                "MGL network": "{:,.2f}", "Supplier share": "{:.0%}"}))
-    m = cd.melt(id_vars="Key", value_vars=["Supplier", "MGL procurement", "MGL network"])
-    fig = px.bar(m, x="Key", y="value", color="variable", color_discrete_map=SIDE_COLORS,
-                 title=f"Shortage attributed to supplier vs MGL ({UNIT_SHORT})")
-    chart(fig, 340)
+            st.markdown("**A. Scenario transformation applied to the input data**")
+            show(_scenario_operation_table(_key))
 
+            _case_data, _case_result = _scenario_runs[_key]
+            _case_I = _case_result["I"]
+            st.markdown("**B. Exact prepared-parameter changes entering the LP**")
+            _delta = _scenario_parameter_deltas(_scenario_base_I, _case_I)
+            if len(_delta):
+                show(_delta.style.format({
+                    "Baseline value": "{:,.4f}",
+                    "Scenario value": "{:,.4f}",
+                    "Scenario ÷ baseline": "{:.3f}x",
+                }, na_rep="—"))
+            else:
+                st.caption("No scenario-driven change was found in the selected solve horizon for this dataset. Check whether the scenario's target source IDs, node sectors or corridor IDs exist in the selected dataset.")
 
-# ======================================================================================
-# Page: Compare scenarios
-# ======================================================================================
-def short_title(k):
-    t = E.SCENARIOS[k]["title"]
-    return t.split(" (")[0]
+            st.markdown("**C. How the changed inputs enter the formulation**")
+            st.write(_formulation_impact[_key])
+            if _key == "S1":
+                st.latex(r"A'=A,\quad D'=D,\quad GC'=GC,\quad U'=U")
+            elif _key == "S2":
+                st.latex(r"A'_{s,t}=0.75A_{s,t}\ (s\ matched\ to\ APM/G);\quad A'_{NWG,t}=0.60A_{NWG,t}\quad\Rightarrow\quad\sum_ng_{s,n,t}\leq A'_{s,t}")
+                st.latex(r"u_{s,t}+\sum_ng_{s,n,t}\geq\tau_s\min(C_{s,t},A'_{s,t})")
+            elif _key == "S3":
+                st.latex(r"A'_{RLNG_T,t}=0.60A_{RLNG_T,t};\quad A'_{RLNG_S,t}=0.45A_{RLNG_S,t}")
+                st.latex(r"GC'_{RLNG_T,t}=1.25GC_{RLNG_T,t};\quad GC'_{RLNG_S,t}=1.70GC_{RLNG_S,t}")
+            elif _key == "S4":
+                st.latex(r"U'_{k,t}=U_{k,t}\times f^{scenario}_{k,t}\quad\Rightarrow\quad\sum_{a\in k}x_{a,t}-\sum_i z_{i,k,t}\leq U'_{k,t}")
+            elif _key == "S5":
+                st.latex(r"D'_{CNG,n,t}=1.10D_{n,t};\quad D'_{I\&C,n,t}=1.15D_{n,t};\quad A'_{RLNG_S,t}=0.80A_{RLNG_S,t}")
 
-
-def page_compare():
-    st.title("🆚 Compare scenarios")
-    st.caption("Click two or more cases. Each is solved as-is and with the optimised response (regulated profit maximisation "
-               "with mitigation levers), at the service level you choose. Best value in each row = green, worst = red.")
-    keys = st.pills("Cases to compare (click to select 2 or more)", list(E.SCENARIOS), selection_mode="multi",
-                    default=["S1", "S2"], format_func=short_title)
-    keys = [k for k in E.SCENARIOS if k in (keys or [])]
-    c1, c2 = st.columns(2)
-    sl = c1.selectbox("🎯 Service level for this comparison", SL_OPTS, index=SL_OPTS.index(fsel))
-    opt = c2.toggle("Show optimised response (with mitigation levers)", value=True)
-    if len(keys) < 2:
-        st.warning("Select at least two cases to compare.")
-        return
-    p2 = dict(params, svc_all=None if sl.startswith("Tier") else float(sl[:-1]) / 100)
-    with st.spinner(f"Solving and diagnosing {len(keys)} cases …"):
-        cases = {k: c_case(work, p2, k, opt) for k in keys}
-    rows, num, better = {}, {}, {}
-
-    def add(metric, vals, nums=None, hib=None):
-        rows[metric] = vals
-        if nums is not None:
-            num[metric] = nums
-            better[metric] = hib
-
-    cols = []
-    for k, c in cases.items():
-        cols.append(short_title(k))
-    final = {k: (c["opt"] if (opt and c["opt"] is not None) else c["base"]) for k, c in cases.items()}
-    ok = {k: r["status"] == "Optimal" for k, r in final.items()}
-    S = {k: final[k]["summary"] for k in keys if ok[k]}
-    if not S:
-        st.error("No case could be solved.")
-        return
-    g = lambda k, f: S[k].get(f, np.nan) if k in S else np.nan  # noqa: E731
-    add("Profit (EBITDA)", [money(g(k, "Profit"), SPU) for k in keys], [g(k, "Profit") for k in keys], True)
-    if opt:
-        gain = [(g(k, "Profit") - cases[k]["base"]["summary"]["Profit"]) if cases[k]["base"]["status"] == "Optimal" else np.nan for k in keys]
-        add("Profit gain from optimisation", [money(x, SPU) for x in gain], gain, True)
-    add("Revenue", [money(g(k, "Revenue"), SPU) for k in keys], [g(k, "Revenue") for k in keys], True)
-    add("Gas purchase cost", [money(g(k, "Gas_Cost"), SPU) for k in keys], [g(k, "Gas_Cost") for k in keys], False)
-    add("Mitigation cost", [money(g(k, "Mitigation_Cost"), SPU) for k in keys], [g(k, "Mitigation_Cost") for k in keys], False)
-    add(f"Total shortage ({UNIT_SHORT})", [f"{g(k, 'Total_Shortage'):,.2f}" for k in keys], [g(k, "Total_Shortage") for k in keys], False)
-    add("Fill rate – overall", [pct(g(k, "Fill_Rate")) for k in keys], [g(k, "Fill_Rate") for k in keys], True)
-    for sec in ["PNG Households", "CNG Stations", "Commercial", "Industries"]:
-        f = f"Fill_{sec}"
-        if any(f in S[k] for k in S):
-            add(f"Fill rate – {sec}", [pct(g(k, f)) for k in keys], [g(k, f) for k in keys], True)
-    comp = {k: (E.compliance(final[k])["Status"].str.startswith("✅").all() if ok[k] else False) for k in keys}
-    add("All regulatory floors met", ["✅ Yes" if comp[k] else "❌ No" for k in keys], [1.0 if comp[k] else 0.0 for k in keys], True)
-    loss = {k: (", ".join(E.sector_pnl(final[k]).query("Margin < 0").Sector) or "none") if ok[k] else "–" for k in keys}
-    add("Loss-making segments", [loss[k] for k in keys], [0.0 if loss[k] == "none" else 1.0 for k in keys], False)
-    tops = {k: (shadow_summary(final[k]).iloc[0] if ok[k] else None) for k in keys}
-    add("Top limit (shadow price)", [f"{t.Name}: ₹{t['Avg shadow (₹/SCM)']:.2f}/SCM" if t is not None else "–" for t in tops.values()])
-    add("Scarcity created by", [VERDICT_TXT.get(cases[k]["diag"]["verdict"], "–") if cases[k]["diag"] else "–" for k in keys])
-    if opt:
-        add("Recommended plan", [cases[k]["rec"] or "–" for k in keys])
-        mit = {k: (final[k]["mitigation"].groupby("Option").Volume.sum().sort_values(ascending=False) if ok[k] else pd.Series(dtype=float)) for k in keys}
-        add("Main optimised actions", [", ".join(f"{o.split('(')[0].strip()} {v:,.1f}" for o, v in mit[k].head(2).items()) or "re-allocation only"
-                                       for k in keys])
-    T = pd.DataFrame(rows, index=cols).T
-    N = pd.DataFrame(num, index=cols).T
-
-    def colour(df):
-        css = pd.DataFrame("", index=df.index, columns=df.columns)
-        for m in N.index:
-            v = N.loc[m].astype(float)
-            if v.nunique() <= 1 or v.isna().all():
+            st.markdown("**D. Re-optimised LP result (current dataset and settings)**")
+            if _case_result["status"] != "Optimal":
+                _error_detail = _case_result.get("error", "")
+                st.warning(
+                    f"CBC did not return an optimal solution for this case (status: {_case_result['status']}). "
+                    "No allocation, shortage or financial KPI is reported as an optimal result for this scenario. "
+                    + (f"Solver detail: {_error_detail}" if _error_detail else "")
+                )
                 continue
-            best = v.idxmax() if better[m] else v.idxmin()
-            worst = v.idxmin() if better[m] else v.idxmax()
-            css.loc[m, best] = GREEN; css.loc[m, worst] = RED
-        return css
-    st.markdown("**Side-by-side results" + (" – optimised response**" if opt else " – as-is**"))
-    st.dataframe(T.style.apply(colour, axis=None), width="stretch")
 
-    # best case & reasons
-    cand = [k for k in keys if ok[k] and comp[k]] or [k for k in keys if ok[k]]
-    best = max(cand, key=lambda k: S[k]["Profit"])
-    reason = (f"highest profit ({money(S[best]['Profit'], SPU)}) with "
-              + ("all regulatory floors met" if comp[best] else "the fewest floor breaches")
-              + f", domestic PNG at {pct(S[best].get('Fill_PNG Households', np.nan))} and shortage {S[best]['Total_Shortage']:,.2f} {UNIT_SHORT}")
-    st.success(f"🏆 **Best optimised outcome: {short_title(best)}** – {reason}.")
-    for k in keys:
-        if not ok[k]:
-            continue
-        dgv = cases[k]["diag"]["verdict"] if cases[k]["diag"] else "none"
-        b0 = cases[k]["base"]["summary"]
-        txt = (f"<b>{short_title(k)}</b>: {VERDICT_TXT[dgv]}. ")
-        if opt and cases[k]["opt"] is not None:
-            txt += (f"{cases[k]['rec']} plan changes profit by {money(S[k]['Profit'] - b0['Profit'], SPU)} and shortage by "
-                    f"{S[k]['Total_Shortage'] - b0['Total_Shortage']:+,.2f} {UNIT_SHORT} versus doing nothing"
-                    + (f", using {mit[k].index[0].split('(')[0].strip().lower()}" if len(mit[k]) else "") + ". ")
-        txt += ("Floors met." if comp[k] else "Floors breached – needs supply or capacity beyond the available levers.")
-        rec(txt)
+            _s = _case_result["summary"]
+            _served = _s["Total_Demand"] - _s["Total_Shortage"]
+            _cols = st.columns(6)
+            _cols[0].metric(f"Demand ({UNIT})", f"{_s['Total_Demand']:,.2f}")
+            _cols[1].metric(f"Served ({UNIT})", f"{_served:,.2f}")
+            _cols[2].metric(f"Shortage ({UNIT})", f"{_s['Total_Shortage']:,.2f}")
+            _cols[3].metric("Network fill rate", f"{_s['Fill_Rate']:.2%}")
+            _cols[4].metric("Profit KPI", money(_s["Profit"], SPU))
+            _cols[5].metric("Minimised LP objective", money(_s["Objective"], SPU))
 
-    c1, c2 = st.columns(2)
-    with c1:
-        bars = []
-        for k in keys:
-            if cases[k]["base"]["status"] == "Optimal":
-                bars.append({"Case": short_title(k).split(" · ")[0], "Plan": "As-is", "Profit": cases[k]["base"]["summary"]["Profit"]})
-            if opt and ok[k]:
-                bars.append({"Case": short_title(k).split(" · ")[0], "Plan": "Optimised", "Profit": S[k]["Profit"]})
-        bd = pd.DataFrame(bars); bd["Profit"] = to_money(bd["Profit"], SPU)
-        fig = px.bar(bd, x="Case", y="Profit", color="Plan", barmode="group", title=f"Profit: as-is vs optimised ({money_unit(SPU)[0]})",
-                     color_discrete_map={"As-is": "#9AA3B0", "Optimised": "#2ECC71"})
-        chart(fig)
-    with c2:
-        fr = []
-        for k in keys:
-            if ok[k]:
-                for sec_, v in final[k]["deliveries"].groupby("Sector").apply(lambda d: d.Delivered.sum() / d.Demand.sum()).items():
-                    fr.append({"Case": short_title(k).split(" · ")[0], "Sector": sec_, "Fill": v})
-        fig = px.bar(pd.DataFrame(fr), x="Case", y="Fill", color="Sector", barmode="group", color_discrete_map=SECTOR_COLORS,
-                     title="Fill rate by sector")
-        fig.update_yaxes(tickformat=".0%", range=[0.6, 1.01])
-        chart(fig)
-    ms = []
-    for k in keys:
-        if ok[k]:
-            m = final[k]["deliveries"].groupby(["Month", "Label"], as_index=False).Shortage.sum()
-            m["Case"] = short_title(k).split(" · ")[0]
-            ms.append(m)
-    md = pd.concat(ms).sort_values("Month")
-    fig = px.line(md, x="Label", y="Shortage", color="Case", markers=True, title=f"Monthly shortage ({UNIT_SHORT})")
-    chart(fig, 340)
+            st.caption(
+                "Calculations: served = Σ(D−y); total shortage = Σy; fill rate = 100×served/total demand. "
+                "Profit KPI = revenue − gas cost − take-or-pay cost − transport − mitigation − OPEX. "
+                "The minimised LP objective is not the same as the Profit KPI: in profit mode it is lost "
+                "contribution plus cost and penalty terms; in cost mode it is transport + shortage penalty "
+                "+ service-floor penalty + mitigation + 0.0001×gas cost. Reported Total_Cost = transport "
+                "+ shortage penalty + service-floor penalty + mitigation; it excludes gas purchase cost, "
+                "take-or-pay cost and OPEX, so it is not a full economic-cost total."
+            )
 
+            _components = pd.DataFrame([
+                ("Revenue", _s["Revenue"]),
+                ("Gas purchase cost", _s["Gas_Cost"]),
+                ("Take-or-pay cost", _s["TakeOrPay_Cost"]),
+                ("Transport cost", _s["Transport_Cost"]),
+                ("Mitigation cost", _s["Mitigation_Cost"]),
+                ("Operating cost (OPEX)", _s["Opex"]),
+                ("Shortage penalty (objective term)", _s["Shortage_Penalty"]),
+                ("Service-floor penalty (objective term)", _s["Floor_Penalty"]),
+                ("Profit KPI", _s["Profit"]),
+                ("Reported Total_Cost KPI", _s["Total_Cost"]),
+            ], columns=["Calculated component", "Model value (₹ × volume unit)"])
+            _components["Display value"] = _components["Model value (₹ × volume unit)"].apply(lambda v: money(v, SPU))
+            show(_components[["Calculated component", "Display value"]])
 
-# ======================================================================================
-# Page: Future expansion & outlook
-# ======================================================================================
-def page_future():
-    st.title("🚀 Future expansion of the CGD network & outlook")
-    st.subheader("1 · Scalability options")
-    ex = pd.DataFrame(C.EXPANSION, columns=["Option", "What", "Why (reason)", "Scenario it solves", "Time-frame"])
-    R = c_solve(DATA, params)
-    top_corr = None
-    if R["status"] == "Optimal":
-        t = shadow_summary(R)
-        tc = t[t.Type == "Corridor capacity"]
-        if len(tc) and tc["Avg shadow (₹/SCM)"].iloc[0] > 1e-6:
-            top_corr = tc.iloc[0]
-    good = [0] if top_corr is not None else [7]
-    show(paint(ex.style, good=good))
-    if top_corr is not None:
-        rec(f"First expansion step: debottleneck <b>{top_corr.Name}</b> (avg shadow ₹{top_corr['Avg shadow (₹/SCM)']:.2f}/SCM, "
-            f"binding {int(top_corr['Months binding'])} months in the current scenario); in parallel, CBG and LNG buffer reduce "
-            "dependence on imported spot gas.")
-    else:
-        rec("No corridor is binding in the current scenario – prioritise supply diversification (CBG, term LNG) and "
-            "control-tower digitalisation before pipeline augmentation.")
+            if _key != "S1" and _base_summary:
+                _d_short = _s["Total_Shortage"] - _base_summary["Total_Shortage"]
+                _d_fill_pp = (_s["Fill_Rate"] - _base_summary["Fill_Rate"]) * 100
+                _d_profit = _s["Profit"] - _base_summary["Profit"]
+                st.markdown(
+                    f"**Change versus S1:** shortage {_d_short:+,.2f} {UNIT}; "
+                    f"fill rate {_d_fill_pp:+.2f} percentage points; "
+                    f"Profit KPI {money(_d_profit, SPU)}."
+                )
 
-    st.subheader("2 · Price escalation – trend and 3-year forecast")
-    P = C.PRICE_TABLE
-    pt = pd.DataFrame({k: v for k, v in P.items() if k != "years"}, index=P["years"]).T
-    show(pt.reset_index().rename(columns={"index": "Item"}).style.format({y: "{:,.2f}" for y in P["years"]}))
-    for n_ in C.PRICE_NOTES:
-        st.caption(n_)
-    fig = go.Figure()
-    yrs = P["years"]
-    pal = {"MGL CNG Mumbai (₹/kg) – base": "#4E79A7", "MGL CNG Mumbai (₹/kg) – high": "#E15759",
-           "MGL domestic PNG (₹/SCM)": "#F28E2B"}
-    for k, colr in pal.items():
-        v = P[k]
-        fig.add_trace(go.Scatter(x=yrs[:3], y=v[:3], name=k + " (actual)", mode="lines+markers", line=dict(color=colr, width=3)))
-        fig.add_trace(go.Scatter(x=yrs[2:], y=v[2:], name=k + " (forecast)", mode="lines+markers",
-                                 line=dict(color=colr, width=2, dash="dash")))
-    fig.add_trace(go.Scatter(x=yrs, y=P["APM ceiling ($/MMBtu)"], name="APM ceiling $/MMBtu (right axis)", yaxis="y2",
-                             mode="lines+markers", line=dict(color="#59A14F", dash="dot")))
-    fig.update_layout(title="Price trend (solid) and forecast (dashed)", yaxis=dict(title="₹"),
-                      yaxis2=dict(title="$/MMBtu", overlaying="y", side="right"))
-    chart(fig, 420)
-    cng = P["MGL CNG Mumbai (₹/kg) – base"]
-    rec(f"CNG has risen ₹{cng[2] - cng[0]:.0f}/kg in two years (+{(cng[2] / cng[0]) ** 0.5 - 1:.1%}/yr). Budget for "
-        f"₹{cng[3]:.0f}–{P['MGL CNG Mumbai (₹/kg) – high'][3]:.0f}/kg in FY28; lock term gas and CBG now to stay on the base path.")
+            st.markdown("**Node-level allocation and shortage calculated by the solver**")
+            _node = (_case_result["deliveries"].groupby(["Node", "Sector"], as_index=False)
+                     .agg(Demand=("Demand", "sum"), Delivered=("Delivered", "sum"), Shortage=("Shortage", "sum")))
+            _node["Fill rate"] = np.where(_node["Demand"] > 0, _node["Delivered"] / _node["Demand"], 1.0)
+            show(_node.style.format({"Demand": "{:,.2f}", "Delivered": "{:,.2f}", "Shortage": "{:,.2f}", "Fill rate": "{:.2%}"}))
 
-    st.subheader("3 · ⚠️ Uncertain changes observed")
-    cols = st.columns(2)
-    for i, (t, d) in enumerate(C.UNCERTAINTIES):
-        with cols[i % 2]:
-            st.markdown(f"<div style='border-left:6px solid #F1A208;background:rgba(241,162,8,0.10);padding:8px 12px;"
-                        f"border-radius:6px;margin-bottom:10px'><b>{t}</b><br><span style='font-size:0.92em'>{d}</span></div>",
-                        unsafe_allow_html=True)
-    rec("Run scenarios S2 (APM cut) and S3 (LNG shock) every quarter; these are the uncertainties already observed.")
+            st.markdown("**Source utilisation and contracted-supply shortfall**")
+            _src = (_case_result["sources"].groupby("Source", as_index=False)
+                    .agg(Contract=("Contract", "sum"), Available=("Available", "sum"), Used=("Used", "sum"),
+                         Shortfall_vs_Contract=("Shortfall_vs_Contract", "sum"), ToP_Unused=("ToP_Unused", "sum")))
+            _src["Source name"] = _src["Source"].map(_case_I.get("src_names", {})).fillna(_src["Source"])
+            show(_src[["Source", "Source name", "Contract", "Available", "Used", "Shortfall_vs_Contract", "ToP_Unused"]].style.format({
+                "Contract": "{:,.2f}", "Available": "{:,.2f}", "Used": "{:,.2f}",
+                "Shortfall_vs_Contract": "{:,.2f}", "ToP_Unused": "{:,.2f}"
+            }))
 
-    st.subheader("4 · Demand–supply outlook – next 2 years")
-    c1, c2, c3 = st.columns(3)
-    g1 = c1.slider("Demand growth – year 1", 0.0, 0.20, 0.08, 0.005, format="%.3f", help="PL Capital forecast for MGL FY27: +8.0 %")
-    g2 = c2.slider("Demand growth – year 2", 0.0, 0.20, 0.112, 0.005, format="%.3f", help="PL Capital forecast for MGL FY28: +11.2 %")
-    apm = c3.slider("APM/NWG allocation decline per year", 0.0, 0.30, 0.05, 0.01)
-    o = c_outlook(work, g1, g2, apm)
-    tot, sup = o["total"], o["supply"]
-    fig = px.area(sup, x="Label", y="Supply", color="Source", title=f"Contracted supply by source vs projected demand ({UNIT})",
-                  category_orders={"Label": tot.Label.tolist()})
-    fig.add_trace(go.Scatter(x=tot.Label, y=tot.Demand, name="Projected demand", mode="lines+markers",
-                             line=dict(color="white", width=3, dash="dash")))
-    fig.add_trace(go.Bar(x=tot.Label, y=tot.Gap, name="Gap – spot / new contracts needed", marker_color="rgba(225,87,89,0.55)"))
-    chart(fig, 460)
-    dm = o["demand"].pivot_table(index="Label", columns="Sector", values="Demand", sort=False).reset_index()
-    fig = px.line(dm.melt(id_vars="Label", var_name="Sector", value_name="Demand"), x="Label", y="Demand", color="Sector",
-                  color_discrete_map=SECTOR_COLORS, title=f"Projected gas consumption by sector ({UNIT})")
-    chart(fig, 340)
-    y1, y2 = tot.iloc[:12], tot.iloc[12:]
-    per_day = (lambda v: v / 30.4) if SPU >= 1e5 else (lambda v: v)
-    unit_d = "MMSCMD" if SPU >= 1e5 else UNIT
-    rec(f"Average gap: <b>{per_day(y1.Gap.mean()):,.2f} {unit_d}</b> in year 1 ({y1.Gap.sum() / y1.Demand.sum():.0%} of demand) and "
-        f"<b>{per_day(y2.Gap.mean()):,.2f} {unit_d}</b> in year 2 ({y2.Gap.sum() / y2.Demand.sum():.0%}). Contract this volume "
-        "(term LNG, HP-HT, CBG) ahead of time; relying on spot exposes margin to JKM spikes.")
-    st.caption("Method: last 12 months of the selected dataset × growth rates; contracted supply = last 12 months of contracts "
-               "(APM/NWG reduced by the decline rate; spot excluded). Assumptions are adjustable above.")
+            st.markdown("**Corridor flow and utilisation**")
+            _corr = (_case_result["util"].groupby("Corridor", as_index=False)
+                     .agg(Flow=("Flow", "sum"), Available_Capacity=("Capacity", "sum"),
+                          Capacity_Uplift=("Uplift", "sum")))
+            _corr["Utilisation"] = np.where(_corr["Available_Capacity"] > 0,
+                                             _corr["Flow"] / _corr["Available_Capacity"], 0.0)
+            show(_corr.style.format({"Flow": "{:,.2f}", "Available_Capacity": "{:,.2f}",
+                                     "Capacity_Uplift": "{:,.2f}", "Utilisation": "{:.2%}"}))
+            st.caption(
+                "Corridor utilisation above uses Flow ÷ the effective base capacity U reported by the engine; "
+                "capacity uplift z is shown separately. Because the current engine stores U and uplift separately "
+                "in this KPI table, utilisation can exceed 100% when uplift is used."
+            )
 
-
-# ======================================================================================
-# Page: Terminology
-# ======================================================================================
-def page_terms():
-    st.title("📖 Terminology")
-    st.caption("Brief, plain-language meaning of the terms used in this project.")
-    q = st.text_input("Search a term", "")
-    for head, items in C.TERMS:
-        st.subheader(head)
-        df = pd.DataFrame(items, columns=["Term", "Meaning"])
-        if q:
-            df = df[df.Term.str.contains(q, case=False) | df.Meaning.str.contains(q, case=False)]
-        show(df)
-
-
-# ======================================================================================
-# Page: Diagnosis & response
-# ======================================================================================
-def page_diagnosis():
-    st.title("🔎 Scarcity diagnosis & optimised response")
-    sc = E.SCENARIOS[scen]
-    st.caption(f"Scenario: **{sc['title']}** (change it in the sidebar)")
-    with st.spinner("Diagnosing root cause (5 LP solves) …"):
-        dg = c_diag(DATA, params)
-    st.session_state["last_diag"] = dg["table"].reset_index().rename(columns={"index": "Month"})
-    t = dg["totals"]
-    if dg["verdict"] == "supplier":
-        st.error(f"### 🔴 SUPPLIER-SIDE SCARCITY\n{dg['supplier_share']:.0%} of the shortage comes from gas that suppliers "
-                 "contracted but did not deliver (GAIL / LNG seller). MGL's network and contracts are not the main cause.")
-    elif dg["verdict"] == "mgl":
-        st.warning(f"### 🔵 MGL-SIDE SCARCITY – this is OUR problem\n{dg['mgl_share']:.0%} of the shortage is created inside MGL: "
-                   f"network bottlenecks ({t['MGL network']:,.2f} {UNIT_SHORT}) and/or under-contracted gas "
-                   f"({t['MGL procurement']:,.2f} {UNIT_SHORT}). Suppliers delivered what was contracted.")
-    elif dg["verdict"] == "both":
-        st.warning(f"### 🟠 MIXED SCARCITY\nSupplier {dg['supplier_share']:.0%} · MGL {dg['mgl_share']:.0%}. Both playbooks apply.")
-    else:
-        st.success("### 🟢 No physical scarcity – every customer can be served. Use the response plan below to maximise profit.")
-
-    c = st.columns(4)
-    c[0].metric(f"Physical shortage ({UNIT_SHORT})", f"{dg['total']:,.2f}")
-    c[1].metric("Supplier-caused", f"{t['Supplier']:,.2f}")
-    c[2].metric("MGL procurement-caused", f"{t['MGL procurement']:,.2f}")
-    c[3].metric("MGL network-caused", f"{t['MGL network']:,.2f}")
-    tab = dg["table"]
-    c1, c2 = st.columns([3, 2])
-    with c1:
-        m = tab.reset_index().melt(id_vars=["Month", "Label"], value_vars=["Supplier", "MGL procurement", "MGL network"])
-        fig = px.bar(m.sort_values("Month"), x="Label", y="value", color="variable", color_discrete_map=SIDE_COLORS,
-                     title=f"Root cause of shortage by month ({UNIT_SHORT})")
-        chart(fig)
-    with c2:
-        if dg["total"] > 1e-9:
-            fig = px.pie(values=t.values, names=t.index, color=t.index, color_discrete_map=SIDE_COLORS, hole=0.45,
-                         title="Share of shortage")
-            chart(fig)
-    c1, c2 = st.columns(2)
-    with c1:
-        st.markdown("**Supplier delivery shortfall vs contract**")
-        if len(dg["short_by_src"]):
-            show(dg["short_by_src"].rename("Shortfall").reset_index().rename(columns={"index": "Source – supplier"}))
-        else:
-            st.write("Suppliers delivered 100 % of contracted quantities.")
-    with c2:
-        st.markdown("**Network bottlenecks (max-service run)**")
-        show(dg["corridors"].reset_index().style.format({"Peak_util": "{:.0%}"}))
-
-    st.divider()
-    st.header("🛠 Optimised response (regulated profit maximisation)")
-    st.caption("Domestic PNG is kept at 100 %, and CNG and other tiers at their floors (90–95 %). Above the floors, the optimiser "
-               "chooses the gas sources, routes and mitigation levers that add the most profit.")
-    with st.spinner("Optimising response options …"):
-        rp = c_response(DATA, params)
-    opts = {"Do nothing new": rp["before"], "Profit-first (recommended)": rp["profit_first"],
-            "Service-first": rp["service_first"]}
-    rows = []
-    for name, r in opts.items():
-        if r["status"] != "Optimal":
-            continue
-        s = r["summary"]; comp = E.compliance(r)
-        rows.append({"Option": name, "Profit": s["Profit"], "Mitigation cost": s["Mitigation_Cost"],
-                     "Shortage": s["Total_Shortage"], "Fill rate": s["Fill_Rate"],
-                     "Domestic PNG": s.get("Fill_PNG Households", np.nan), "CNG": s.get("Fill_CNG Stations", np.nan),
-                     "Compliant": "✅" if (comp["Status"] == "✅ Compliant").all() else "❌",
-                     "Loss segments": ", ".join(E.sector_pnl(r).query("Margin < 0").Sector) or "none"})
-    ct = pd.DataFrame(rows)
-    rec_name = "Profit-first (recommended)"
-    if len(ct) and ct.set_index("Option").loc[rec_name, "Compliant"] != "✅":
-        rec_name = "Service-first"
-    ctd = ct.copy()
-    ctd["Profit"] = to_money(ctd["Profit"], SPU); ctd["Mitigation cost"] = to_money(ctd["Mitigation cost"], SPU)
-    show(paint(ctd.style, good=ctd.index[ctd.Option == rec_name], bad=ctd.index[ctd.Compliant != "✅"]).format(
-        {"Profit": "{:,.2f}", "Mitigation cost": "{:,.2f}", "Shortage": "{:,.2f}", "Fill rate": "{:.2%}",
-         "Domestic PNG": "{:.2%}", "CNG": "{:.2%}"}))
-    rec(f"Adopt the <b>{rec_name.replace(' (recommended)', '')}</b> plan: it keeps every regulatory floor and gives the highest "
-        "profit among compliant options.")
-    best_r = opts[rec_name]
-    b0 = rp["before"]["summary"]; b1 = best_r["summary"]
-    c = st.columns(4)
-    c[0].metric("Recommended plan", rec_name.replace(" (recommended)", ""))
-    c[1].metric("Profit", money(b1["Profit"], SPU), delta=money(b1["Profit"] - b0["Profit"], SPU))
-    c[2].metric(f"Shortage ({UNIT_SHORT})", f"{b1['Total_Shortage']:,.2f}", delta=f"{b1['Total_Shortage'] - b0['Total_Shortage']:,.2f}",
-                delta_color="inverse")
-    sf = rp["supplier_full"]["summary"]
-    c[3].metric("Profit lost to supplier shortfall", money(sf["Profit"] - b0["Profit"], SPU),
-                help="Profit if suppliers had delivered the full contract, minus profit today. Basis for a shortfall claim.")
-
-    c1, c2 = st.columns(2)
-    with c1:
-        mt = best_r["mitigation"]
-        if len(mt):
-            g_ = mt.groupby(["Option", "Side"], as_index=False)[["Volume", "Cost"]].sum()
-            g_["Cost"] = to_money(g_["Cost"], SPU)
-            st.markdown(f"**Actions chosen ({UNIT_SHORT}, cost {money_unit(SPU)[0]})**")
-            show(g_.style.format({"Volume": "{:,.2f}", "Cost": "{:,.2f}"}))
-        else:
-            st.info("No extra mitigation is profitable or needed. Re-allocation of existing gas and routes is enough.")
-    with c2:
-        d0 = rp["before"]["deliveries"].groupby("Sector").agg(D=("Demand", "sum"), B=("Delivered", "sum"))
-        d1 = best_r["deliveries"].groupby("Sector").agg(A=("Delivered", "sum"))
-        cmp_ = d0.join(d1).reset_index()
-        cmp_["Before"] = cmp_.B / cmp_.D; cmp_["After"] = cmp_.A / cmp_.D
-        m = cmp_.melt(id_vars="Sector", value_vars=["Before", "After"])
-        fig = px.bar(m, x="Sector", y="value", color="variable", barmode="group", title="Fill rate by sector: before vs after")
-        fig.update_yaxes(tickformat=".0%", range=[0.6, 1.01])
-        chart(fig, 330)
-    st.markdown("**Which sector gets gas first in scarcity months (recommended plan)**")
-    dv = best_r["deliveries"]
-    scarce = dg["table"][dg["table"].Total_shortage > 1e-9].index.tolist() or best_r["I"]["T"]
-    pr = dv[dv.Month.isin(scarce)].groupby(["Tier", "Sector"], as_index=False).agg(Demand=("Demand", "sum"), Delivered=("Delivered", "sum"))
-    pr["Fill"] = pr.Delivered / pr.Demand
-    pr["Curtailment"] = 1 - pr.Fill
-    show(pr.sort_values("Tier").style.format({"Demand": "{:,.2f}", "Delivered": "{:,.2f}", "Fill": "{:.1%}", "Curtailment": "{:.1%}"}))
-
-    st.divider()
-    sides = ["supplier"] if dg["verdict"] == "supplier" else ["mgl"] if dg["verdict"] == "mgl" else ["supplier", "mgl"]
-    for sd in sides:
-        st.subheader("📋 Supplier-side action plan" if sd == "supplier" else "📋 MGL-side action plan (our problem)")
-        for i, (step, txt, ref) in enumerate(E.PLAYBOOK[sd], 1):
-            st.markdown(f"**{i}. {step}.** {txt}  \n<span style='opacity:0.65;font-size:0.85em'>Basis: {ref}</span>",
-                        unsafe_allow_html=True)
-    if dg["verdict"] in ("mgl", "both"):
-        sh = rp["before"]["shadow"]
-        cs_ = sh[sh.Type == "Corridor capacity"].groupby("Item").Shadow_Price.agg(["mean", "max"]).sort_values("mean", ascending=False)
-        if cs_["mean"].max() > 0:
-            st.info(f"**Invest first in {cs_.index[0]}**: average shadow price ₹{cs_['mean'].iloc[0]:.2f}/SCM "
-                    f"(max ₹{cs_['max'].iloc[0]:.2f}/SCM). Each extra SCM of capacity there adds the most profit.")
-
-
-# ======================================================================================
-# Page: Priority & regulations
-# ======================================================================================
-def page_priority():
-    st.title("🏛 Priority of supply in scarcity & regulatory compliance")
-    st.markdown("When gas is short, the order of supply is set by **Government policy and PNGRB regulations first** and by "
-                "**profitability second**. The simulator applies it as follows:")
-    show(pd.DataFrame(C.PRIORITY_TABLE, columns=["Priority", "Customer segment", "Service level in model", "Why (policy basis)",
-                                                 "Action in scarcity"]))
-    st.subheader("Rules built into the optimiser")
-    for r in C.RULES:
-        st.markdown(f"- {r}")
-    st.subheader("Compliance check of the current plan")
-    R = solve_now()
-    need_ok(R)
-    cp = E.compliance(R)
-    show(paint(cp.style.format({"Floor": "{:.0%}", "Fill (period)": "{:.2%}", "Worst node-month": "{:.1%}"}),
-               good=cp.index[cp.Status.str.startswith("✅")], bad=cp.index[cp.Status.str.startswith("❌")]))
-    rec("All sectors meet their floors – the curtailment order is respected." if cp.Status.str.startswith("✅").all()
-        else "Some floors are breached – enable mitigation levers or use the Diagnosis page's optimised plan.")
-    dv = R["deliveries"]
-    cut = dv.groupby(["Tier", "Sector"], as_index=False).agg(Shortage=("Shortage", "sum"), Demand=("Demand", "sum"))
-    cut["Share of total curtailment"] = cut.Shortage / max(cut.Shortage.sum(), 1e-9)
-    fig = px.bar(cut.sort_values("Tier"), x="Sector", y="Shortage", color="Sector", color_discrete_map=SECTOR_COLORS,
-                 title=f"Who was curtailed in the current scenario ({UNIT_SHORT})")
-    chart(fig, 320)
-    st.caption("Expected pattern: industrial absorbs most of the curtailment, then commercial, then CNG down to its floor; domestic PNG ≈ 0.")
-
-
-# ======================================================================================
-# Page: References
-# ======================================================================================
-def page_refs():
-    st.title("📚 References")
-    st.markdown("**Project credits**")
-    st.markdown(credits_html(), unsafe_allow_html=True)
-    for head, items in C.REFERENCES:
-        st.subheader(head)
-        for name, url in items:
-            st.markdown(f"- [{name}]({url})")
-    st.subheader("Standard books & codes")
-    for b in C.BOOKS:
-        st.markdown(f"- {b}")
-    st.info(C.DATA_NOTE)
-
-
-# ======================================================================================
-PAGE_FN = {PAGES[0]: page_home, PAGES[1]: page_model, PAGES[2]: page_simulator, PAGES[3]: page_scenarios,
-           PAGES[4]: page_compare, PAGES[5]: page_diagnosis, PAGES[6]: page_priority, PAGES[7]: page_future,
-           PAGES[8]: page_terms, PAGES[9]: page_refs}
-PAGE_FN[page]()
-st.sidebar.markdown("---")
-st.sidebar.markdown(credits_html(compact=True), unsafe_allow_html=True)
-st.sidebar.caption("Built with Streamlit · PuLP (CBC) · Plotly")
+    st.markdown("#### 3.4 · Important model boundary")
+    st.warning(
+        "The current engine enforces source-availability constraints and source-allocation accounting "
+        "(g variables) separately from physical network-arc flow and node-balance constraints (x variables). "
+        "Both sets share demand and shortage variables, but there is no source-specific injection-to-arc "
+        "coupling constraint. Therefore the results are an integrated allocation/network-capacity decision "
+        "support model, but not a fully source-traced hydraulic or pipeline-flow simulation."
+    )
