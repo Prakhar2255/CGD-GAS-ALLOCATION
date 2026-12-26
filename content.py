@@ -327,11 +327,311 @@ PRICE_NOTES = [
     "FY28–FY30 are **forecasts**: APM assumes the official +$0.25/yr ceiling step continues; CNG base +4 %/yr, "
     "high +8 %/yr (if the LNG crisis persists); domestic PNG +3 %/yr.",
 ]
+
+# ============================================================
+# UNCERTAINTIES AND MARKET RISKS
+# ============================================================
+
 UNCERTAINTIES = [
-    ("🌊 Strait of Hormuz disruption (Mar-2026)", "≈20 % of global LNG supply lost (IEA); Asian spot LNG (JKM) ~$21/MMBtu in March and high-$20s in July 2026."),
-    ("✂️ Three APM cuts in 7 months", "16-Oct-2024 (~20 %), 16-Nov-2024 and 16-Apr-2025 (MGL ~18 %), partly replaced by costlier NWG."),
-    ("📈 Price escalation", "APM price raised to $7/MMBtu (Apr-2026); MGL raised CNG to ₹86/kg (May) and ₹88/kg (Sep-2026)."),
-    ("🛢 Pipeline tariff reset", "PNGRB unified-tariff zones revised from Jan-2026, raising transport cost for CGD."),
-    ("🏭 Industrial demand switching", "MGL industrial/commercial PNG volume fell ~7 % YoY in Q1 FY27 as users switched fuel."),
-    ("🔌 EVs and LPG competition", "Electric vehicles and LPG compete with CNG and PNG demand in newer areas."),
+    (
+        "🌊 Strait of Hormuz disruption (Mar-2026)",
+        "≈20 % of global LNG supply lost (IEA); Asian spot LNG "
+        "(JKM) ~$21/MMBtu in March and high-$20s in July 2026."
+    ),
+    (
+        "✂️ Three APM cuts in 7 months",
+        "16-Oct-2024 (~20 %), 16-Nov-2024 and 16-Apr-2025 "
+        "(MGL ~18 %), partly replaced by costlier NWG."
+    ),
+    (
+        "📈 Price escalation",
+        "APM price raised to $7/MMBtu (Apr-2026); MGL raised "
+        "CNG to ₹86/kg (May) and ₹88/kg (Sep-2026)."
+    ),
+    (
+        "🛢 Pipeline tariff reset",
+        "PNGRB unified-tariff zones revised from Jan-2026, "
+        "raising transport cost for CGD."
+    ),
+    (
+        "🏭 Industrial demand switching",
+        "MGL industrial/commercial PNG volume fell ~7 % YoY "
+        "in Q1 FY27 as users switched fuel."
+    ),
+    (
+        "🔌 EVs and LPG competition",
+        "Electric vehicles and LPG compete with CNG and PNG "
+        "demand in newer areas."
+    ),
+]
+
+
+
+# ============================================================
+# GAS-OPTIC: LITERATURE REVIEW
+# ============================================================
+
+LITERATURE_REVIEW = [
+    {
+        "authors": "Wen et al. (2022)",
+        "title": (
+            "Multi-period optimal infrastructure planning of natural "
+            "gas pipeline network system integrating flowrate allocation"
+        ),
+        "journal": "Energy, 257, Article 124745",
+        "doi": "https://doi.org/10.1016/j.energy.2022.124745",
+        "relevance": (
+            "Wen et al. developed a multi-period optimisation model "
+            "integrating natural gas flow-rate allocation with pipeline "
+            "infrastructure planning. The model considers supply limits, "
+            "consumer demand, pipeline capacity, node flow balance and "
+            "gas storage. The study establishes the importance of "
+            "considering allocation and infrastructure constraints "
+            "together when planning natural gas networks."
+        )
+    },
+    {
+        "authors": "Fan et al. (2022)",
+        "title": (
+            "A systematic method for the optimization of gas supply "
+            "reliability in natural gas pipeline network based on "
+            "Bayesian networks and deep reinforcement learning"
+        ),
+        "journal": (
+            "Reliability Engineering & System Safety, 225, "
+            "Article 108613"
+        ),
+        "doi": "https://doi.org/10.1016/j.ress.2022.108613",
+        "relevance": (
+            "Fan et al. proposed a reliability-oriented approach using "
+            "Bayesian Networks and Deep Reinforcement Learning. The "
+            "study combines probabilistic safety analysis and "
+            "maintenance decision-making to address uncertainty in "
+            "natural gas pipeline operations. It provides a useful "
+            "foundation for examining supply uncertainty and the "
+            "reliability implications of operational decisions."
+        )
+    },
+    {
+        "authors": "Wen et al. (2023)",
+        "title": (
+            "Multi-period supply and demand balance of large-scale "
+            "and complex natural gas pipeline network: Economy "
+            "and environment"
+        ),
+        "journal": "Energy, 264, Article 126104",
+        "doi": "https://doi.org/10.1016/j.energy.2022.126104",
+        "relevance": (
+            "Wen et al. presented a multi-period optimisation model "
+            "for balancing supply and demand across a complex natural "
+            "gas pipeline network. The study considers economic and "
+            "environmental objectives alongside network characteristics "
+            "and operational requirements. It highlights the importance "
+            "of evaluating changing supply and demand conditions "
+            "across planning periods."
+        )
+    },
+    {
+        "authors": "Wen et al. (2024)",
+        "title": (
+            "Allocation of transportation capacity for complex "
+            "natural gas pipeline network under fair opening"
+        ),
+        "journal": "Energy, Article 130330",
+        "doi": "https://doi.org/10.1016/j.energy.2024.130330",
+        "relevance": (
+            "Wen et al. examined transportation-capacity allocation "
+            "in complex natural gas pipeline networks under a "
+            "fair-access framework. The study considers user "
+            "categories, allocation rules and technical constraints. "
+            "It is relevant to evaluating consumer priorities and "
+            "transportation-capacity limitations in gas allocation."
+        )
+    },
+    {
+        "authors": "Yusuf et al. (2024)",
+        "title": (
+            "Multi-period optimisation of flexible natural gas "
+            "production network infrastructure with an operational "
+            "perspective: A mixed integer linear programming approach"
+        ),
+        "journal": "Energy Conversion and Management: X, 24, Article 100818",
+        "doi": "https://doi.org/10.1016/j.ecmx.2024.100818",
+        "relevance": (
+            "Yusuf et al. developed a multi-period Mixed-Integer "
+            "Linear Programming model for flexible natural gas "
+            "allocation in a Qatar-based gas monetisation network. "
+            "The study incorporates operational boundaries, demand "
+            "and price forecasts, and scenario-based evaluation to "
+            "assess allocation strategies and profitability. It "
+            "demonstrates the value of combining operational "
+            "feasibility with economic considerations."
+        )
+    },
+    {
+        "authors": "Zhao et al. (2025)",
+        "title": (
+            "A methodology of natural gas pipeline network system "
+            "supply resilience optimization: Based on demand-side "
+            "and data science-driven approach"
+        ),
+        "journal": (
+            "Reliability Engineering & System Safety, 261, "
+            "Article 111071"
+        ),
+        "doi": "https://doi.org/10.1016/j.ress.2025.111071",
+        "relevance": (
+            "Zhao et al. proposed a data-science-driven methodology "
+            "for optimising natural gas supply resilience. The study "
+            "incorporates demand-side characteristics and scenario-based "
+            "evaluation to examine network resilience under changing "
+            "conditions. It provides a reference for assessing demand "
+            "variability and its implications for gas supply planning."
+        )
+    },
+]
+
+
+# ============================================================
+# GAS-OPTIC: RESEARCH GAP
+# ============================================================
+
+RESEARCH_GAP = [
+    (
+        "CGD-specific application: Existing studies provide "
+        "optimisation approaches for large-scale transmission "
+        "networks, production systems and natural gas infrastructure. "
+        "GAS-OPTIC focuses on applying selected optimisation "
+        "concepts to the downstream City Gas Distribution context, "
+        "covering domestic PNG, CNG, industrial PNG and commercial PNG."
+    ),
+    (
+        "Integrated operational and economic assessment: Gas "
+        "allocation decisions are influenced by supply availability, "
+        "consumer demand, procurement costs and transportation "
+        "constraints. There is a practical need to examine the "
+        "combined implications of these factors within a "
+        "CGD-oriented decision-support framework."
+    ),
+    (
+        "Assessment under changing operating conditions: Changes "
+        "in domestic and imported gas availability, procurement "
+        "prices and consumer demand can affect allocation outcomes. "
+        "Scenario-based evaluation can help assess the sensitivity "
+        "of allocation decisions to these changing conditions."
+    ),
+    (
+        "Consumer-priority-based allocation: Different CGD "
+        "consumer segments have different priority levels and "
+        "service requirements. A decision-support approach can "
+        "help evaluate how allocation rules influence gas "
+        "distribution and unmet demand during constrained supply."
+    ),
+    (
+        "Accessible operational decision support: There is a "
+        "practical opportunity to present allocation results, "
+        "scenario comparisons, economic indicators and model-based "
+        "scarcity diagnosis through an accessible interface "
+        "for CGD planning and decision-making."
+    ),
+]
+
+
+# ============================================================
+# GAS-OPTIC: PROJECT NOVELTY AND CONTRIBUTION
+# ============================================================
+
+NOVELTY_POINTS = [
+    (
+        "CGD-oriented allocation framework: Applies optimisation "
+        "to domestic PNG, CNG, industrial PNG and commercial PNG "
+        "demand segments, with configurable allocation priorities "
+        "and demand requirements."
+    ),
+    (
+        "Integrated decision-support workflow: Brings together "
+        "gas supply availability, consumer demand, source-related "
+        "economic inputs and corridor capacity constraints "
+        "to evaluate allocation decisions."
+    ),
+    (
+        "Scenario-based planning: Enables comparison of model "
+        "outcomes under defined supply shortages, procurement "
+        "cost escalation, pressure-related constraints and "
+        "demand fluctuations."
+    ),
+    (
+        "Priority-based allocation assessment: Evaluates the "
+        "implications of specified consumer priorities and "
+        "service requirements on allocation and unmet demand "
+        "under constrained supply conditions."
+    ),
+    (
+        "Model-based scarcity diagnosis: Provides analytical "
+        "indications of potential supplier-side and internal "
+        "procurement or network-related contributors to shortages, "
+        "supporting further investigation and planning."
+    ),
+    (
+        "Interactive decision-support interface: Presents "
+        "allocation results, scenario comparisons, economic "
+        "indicators and operational insights through a web-based "
+        "interface for CGD planning and evaluation."
+    ),
+]
+
+
+# ============================================================
+# APA 7 REFERENCES - LITERATURE REVIEW
+# ============================================================
+
+APA_REFERENCES = [
+    (
+        "Wen, K., Lu, Y., Lu, M., Zhang, W., Zhu, M., Qiao, D., "
+        "Meng, F., Zhang, J., Gong, J., & Hong, B. (2022). "
+        "Multi-period optimal infrastructure planning of natural "
+        "gas pipeline network system integrating flowrate allocation. "
+        "Energy, 257, Article 124745. "
+        "https://doi.org/10.1016/j.energy.2022.124745"
+    ),
+    (
+        "Fan, L., Su, H., Wang, W., Zio, E., Zhang, L., Yang, Z., "
+        "Peng, S., Yu, W., Zuo, L., & Zhang, J. (2022). "
+        "A systematic method for the optimization of gas supply "
+        "reliability in natural gas pipeline network based on "
+        "Bayesian networks and deep reinforcement learning. "
+        "Reliability Engineering & System Safety, 225, Article 108613. "
+        "https://doi.org/10.1016/j.ress.2022.108613"
+    ),
+    (
+        "Wen, K., Qiao, D., Nie, C., Lu, Y., Wen, F., Zhang, J., "
+        "Miao, Q., Gong, J., Li, C., & Hong, B. (2023). "
+        "Multi-period supply and demand balance of large-scale "
+        "and complex natural gas pipeline network: Economy and "
+        "environment. Energy, 264, Article 126104. "
+        "https://doi.org/10.1016/j.energy.2022.126104"
+    ),
+    (
+        "Wen, K., Gao, W., Hui, X., Li, L., Yang, B., Nie, C., "
+        "Miao, Q., Li, Y., Li, C., & Hong, B. (2024). "
+        "Allocation of transportation capacity for complex natural "
+        "gas pipeline network under fair opening. Energy, "
+        "Article 130330. https://doi.org/10.1016/j.energy.2024.130330"
+    ),
+    (
+        "Yusuf, N., Baldacci, R., AlNouss, A., & Al-Ansari, T. (2024). "
+        "Multi-period optimisation of flexible natural gas production "
+        "network infrastructure with an operational perspective: "
+        "A mixed integer linear programming approach. "
+        "Energy Conversion and Management: X, 24, Article 100818. "
+        "https://doi.org/10.1016/j.ecmx.2024.100818"
+    ),
+    (
+        "Zhao, Z., Yang, Z., Su, H., Faber, M. H., & Zhang, J. (2025). "
+        "A methodology of natural gas pipeline network system supply "
+        "resilience optimization: Based on demand-side and data "
+        "science-driven approach. Reliability Engineering & System "
+        "Safety, 261, Article 111071. "
+        "https://doi.org/10.1016/j.ress.2025.111071"
+    ),
 ]
